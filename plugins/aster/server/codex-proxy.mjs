@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
-import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import {
   codexCommand,
   codexTokens,
   refreshCodexTokens,
+  codexRpcLines,
+  codexRpcLine,
 } from "./codex-runtime.mjs";
 
 const command = JSON.parse(process.argv[2]),
@@ -21,9 +22,9 @@ const child = spawn(file, parameters, {
   windowsHide: true,
   env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
 });
-const write = (message) => child.stdin.write(JSON.stringify(message) + "\n");
-const input = createInterface({ input: process.stdin }),
-  output = createInterface({ input: child.stdout });
+const write = (message) => child.stdin.write(codexRpcLine(message));
+const input = codexRpcLines(process.stdin),
+  output = codexRpcLines(child.stdout);
 const loginId = "aster-login-" + randomUUID();
 let ready = !managed,
   initializing = false,
@@ -31,7 +32,7 @@ let ready = !managed,
   timer;
 const queued = [];
 
-function fail() {
+function fail(reason = "connection") {
   if (stopped) return;
   stopped = true;
   clearTimeout(timer);
@@ -49,7 +50,7 @@ function fail() {
       );
   queued.length = 0;
   process.stderr.write(
-    "Aster: Codex 계정 연결에 실패했습니다. 인증 값은 기록하지 않습니다.\n",
+    `Aster: Codex 계정 연결에 실패했습니다 (${reason}). 인증 값은 기록하지 않습니다.\n`,
   );
   child.kill();
   process.exitCode = 1;
@@ -58,11 +59,15 @@ function fail() {
 async function authenticate() {
   if (initializing) return;
   initializing = true;
-  timer = setTimeout(fail, 20000);
+  timer = setTimeout(() => fail("authentication_timeout"), 20000);
+  let stage = "credential_read";
   try {
     let tokens = await codexTokens(accountHome, expected);
-    if (tokens.expiresAt !== null && tokens.expiresAt < Date.now() + 90000)
+    if (tokens.expiresAt !== null && tokens.expiresAt < Date.now() + 90000) {
+      stage = "credential_refresh";
       tokens = await refreshCodexTokens(command, accountHome, expected);
+    }
+    stage = "login_write";
     write({
       id: loginId,
       method: "account/login/start",
@@ -74,7 +79,7 @@ async function authenticate() {
       },
     });
   } catch {
-    fail();
+    fail(stage);
   }
 }
 
@@ -83,7 +88,7 @@ input.on("line", (line) => {
   try {
     message = JSON.parse(line);
   } catch {
-    fail();
+    fail("client_json");
     return;
   }
   if (managed && ready && message.method === "turn/start") {
@@ -116,16 +121,22 @@ input.on("line", (line) => {
 });
 
 output.on("line", (line) => {
+  const rpcLine = line.replace(/^\uFEFF/, "");
   let message;
   try {
-    message = JSON.parse(line);
+    message = JSON.parse(rpcLine);
   } catch {
-    fail();
+    // Like the official transport, tolerate stdout diagnostics and blank lines.
+    // A diagnostic is not an RPC failure and must never expose its raw contents.
     return;
   }
+  if (!message || typeof message !== "object" || Array.isArray(message)) return;
   if (managed && message.id === loginId) {
     if (message.error) {
-      fail();
+      const code = Number.isSafeInteger(message.error.code)
+        ? `_${message.error.code}`
+        : "";
+      fail(`login_rejected${code}`);
       return;
     }
     clearTimeout(timer);
@@ -164,11 +175,17 @@ output.on("line", (line) => {
     );
     return;
   }
-  process.stdout.write(line + "\n");
+  // Keep older transports from treating raw Unicode separators as RPC line endings.
+  process.stdout.write(
+    rpcLine.replace(
+      /[\u0085\u2028\u2029]/g,
+      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    ) + "\n",
+  );
 });
 child.stderr.pipe(process.stderr);
-child.on("error", fail);
-child.stdin.on("error", fail);
+child.on("error", () => fail("spawn"));
+child.stdin.on("error", () => fail("server_stdin"));
 child.on("exit", (code, signal) => {
   clearTimeout(timer);
   stopped = true;

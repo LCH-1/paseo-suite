@@ -13,6 +13,7 @@ const fs=require("node:fs"),path=require("node:path"),readline=require("node:rea
 let access;
 readline.createInterface({input:process.stdin}).on("line",line=>{
  const m=JSON.parse(line);if(m.id===undefined)return;let result={};
+ if(m.method==="initialize")process.stdout.write("fixture-private-diagnostic header.private.signature\\n\\nnull\\n[]\\n");
  if(m.method==="account/read"){
   const file=path.join(process.env.CODEX_HOME,"auth.json"),v=JSON.parse(fs.readFileSync(file));
   if(v.tokens.refresh_token==="denied"){process.stdout.write(JSON.stringify({id:m.id,error:{code:-1,message:"expired"}})+"\\n");return;}
@@ -20,8 +21,9 @@ readline.createInterface({input:process.stdin}).on("line",line=>{
   fs.writeFileSync(file,JSON.stringify(v));result={account:{type:"chatgpt"}};
  }
  if(m.method==="account/login/start")access=m.params.accessToken;
+ if(m.method==="fixture/echo")result={text:m.params.text};
  if(m.method==="turn/start")result={valid:JSON.parse(Buffer.from(access.split(".")[1],"base64url")).exp>Date.now()/1000,matchesStored:access===JSON.parse(fs.readFileSync(path.join(process.env.ASTER_CODEX_ACCOUNT_HOME,"auth.json"))).tokens.access_token,threadId:m.params.threadId};
- process.stdout.write(JSON.stringify({id:m.id,result})+"\\n");
+ process.stdout.write((m.method==="initialize"?"\uFEFF":"")+JSON.stringify({id:m.id,result})+"\\n");
 });`;
 
 async function scenario(initiallyExpired, rejectRefresh, run) {
@@ -90,6 +92,7 @@ async function scenario(initiallyExpired, rejectRefresh, run) {
     await run({ request, save });
     assert.equal(output.includes("header."), false);
     assert.equal(output.includes("aster-login-"), false);
+    assert.equal(output.includes("fixture-private-diagnostic"), false);
   } finally {
     lines.close();
     child.kill();
@@ -130,4 +133,23 @@ test("공식 토큰 갱신이 실패하면 만료된 인증으로 턴을 보내�
     });
     assert.equal(response.result, undefined);
     assert.equal(response.error.code, -32000);
+  }));
+
+test("표준 출력의 진단·빈 줄·BOM·비RPC JSON을 건너뛰고 기존 대화 요청을 전달한다", () =>
+  scenario(false, false, async ({ request }) => {
+    const response = await request(2, "turn/start", {
+      threadId: "existing-thread",
+    });
+    assert.deepEqual(response.result, {
+      valid: true,
+      matchesStored: true,
+      threadId: "existing-thread",
+    });
+  }));
+
+test("큰 RPC 메시지의 Unicode 줄 구분자와 한글을 전송 중 잘라내지 않는다", () =>
+  scenario(false, false, async ({ request }) => {
+    const text = "한글 🚀" + "x".repeat(100000) + "\u0085a\u2028b\u2029끝";
+    const response = await request(2, "fixture/echo", { text });
+    assert.deepEqual(response.result, { text });
   }));

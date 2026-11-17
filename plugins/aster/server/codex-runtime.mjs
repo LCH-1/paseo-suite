@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { lstat, readFile } from "node:fs/promises";
-import { createInterface } from "node:readline";
+import { EventEmitter } from "node:events";
+import { StringDecoder } from "node:string_decoder";
 import { dirname, isAbsolute, join, resolve, delimiter } from "node:path";
 
 // windowsHide is not inherited by a CLI's own child processes. The official
@@ -21,6 +22,55 @@ childProcess.spawn = (file, args, options) => Array.isArray(args)
 syncBuiltinESMExports();
 `,
   ).toString("base64");
+
+/** RPC records end at LF; Unicode separators inside JSON strings are ordinary data. */
+export function codexRpcLines(input) {
+  const lines = new EventEmitter();
+  const decoder = new StringDecoder("utf8");
+  let parts = [],
+    closed = false;
+  const emit = (line) =>
+    lines.emit("line", line.endsWith("\r") ? line.slice(0, -1) : line);
+  const data = (chunk) => {
+    const text = typeof chunk === "string" ? chunk : decoder.write(chunk);
+    let start = 0,
+      end = text.indexOf("\n");
+    while (end !== -1) {
+      parts.push(text.slice(start, end));
+      emit(parts.join(""));
+      parts = [];
+      start = end + 1;
+      end = text.indexOf("\n", start);
+    }
+    if (start < text.length) parts.push(text.slice(start));
+  };
+  const end = () => {
+    parts.push(decoder.end());
+    const last = parts.join("");
+    parts = [];
+    if (last) emit(last);
+    lines.close();
+  };
+  lines.close = () => {
+    if (closed) return;
+    closed = true;
+    input.off("data", data);
+    input.off("end", end);
+    lines.emit("close");
+  };
+  input.on("data", data);
+  input.on("end", end);
+  return lines;
+}
+
+export function codexRpcLine(message) {
+  return (
+    JSON.stringify(message).replace(
+      /[\u0085\u2028\u2029]/g,
+      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    ) + "\n"
+  );
+}
 
 export function codexCommand(command, args = [], platform = process.platform) {
   if (
@@ -129,14 +179,16 @@ export class CodexAccountClient {
     this.next = 0;
     this.closed = false;
     this.timeout = options.timeout ?? 15000;
-    this.lines = createInterface({ input: this.child.stdout });
+    this.lines = codexRpcLines(this.child.stdout);
     this.lines.on("line", (line) => {
       let message;
       try {
-        message = JSON.parse(line);
+        message = JSON.parse(line.replace(/^\uFEFF/, ""));
       } catch {
         return;
       }
+      if (!message || typeof message !== "object" || Array.isArray(message))
+        return;
       const pending = this.pending.get(message.id);
       if (!pending) return;
       this.pending.delete(message.id);
@@ -176,7 +228,7 @@ export class CodexAccountClient {
         reject(Error("Codex 계정 확인 시간이 초과되었습니다."));
       }, this.timeout);
       this.pending.set(id, { resolve, reject, timer });
-      this.child.stdin.write(JSON.stringify({ id, method, params }) + "\n");
+      this.child.stdin.write(codexRpcLine({ id, method, params }));
     });
   }
   async initialize() {
