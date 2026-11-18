@@ -1,4 +1,4 @@
-import { orderProviderModels } from "./model-order";
+import { orderProviderModels, selectableModels } from "./model-order";
 
 type Row = { id: string; label?: string };
 type Profile = { provider: string };
@@ -99,9 +99,17 @@ export function installMenuPresentation(
     if (!active(result.hostId)) return result;
     if (!sessionSettings.has(result)) {
       const providers = withoutAccountProfiles(result.providers);
+      // Presentation only: retain the original entry, selection and action closures.
+      const models = selectableModels(
+        result.entry?.provider ?? "",
+        result.models,
+        (row: { id: string }) => row.id,
+      );
       sessionSettings.set(
         result,
-        providers === result.providers ? result : { ...result, providers },
+        providers === result.providers && models === result.models
+          ? result
+          : { ...result, providers, models },
       );
     }
     return sessionSettings.get(result);

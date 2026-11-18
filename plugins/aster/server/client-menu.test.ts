@@ -342,6 +342,13 @@ function fixture() {
     setSettingsHost(hostId: string) {
       settingsResult = { ...settingsResult, hostId };
     },
+    setSettingsModels(provider: string, ids: string[]) {
+      settingsResult = {
+        ...settingsResult,
+        entry: { ...settingsResult.entry, provider },
+        models: ids.map((id) => ({ id })),
+      };
+    },
     disable() {
       enabled = false;
     },
@@ -529,4 +536,66 @@ test("세션 기본 설정은 공급자 선택지만 정리하고 현재 별칭�
     f.dispose();
   }
   assert.equal(f.settings.useSessionSettings, f.originalSettings);
+});
+
+test("세션 설정 드롭다운도 같은 모델 필터를 쓰고 현재 값과 원본 기능·저장 동작을 보존한다", () => {
+  const f = fixture();
+  try {
+    for (const [provider, ids, expected] of [
+      [
+        "codex",
+        [
+          "",
+          "gpt-6.2-sol",
+          "gpt-6.2-astra",
+          "gpt-6.1-sol",
+          "gpt-6-astra",
+          "gpt-6-sol",
+          "custom",
+        ],
+        ["", "gpt-6.2-sol", "gpt-6.2-astra", "custom"],
+      ],
+      [
+        "claude",
+        [
+          "claude-opus-5",
+          "claude-fable-5-1",
+          "claude-opus-5-5",
+          "claude-fable-5-2",
+          "claude-sonnet-5-5",
+          "claude-haiku-5-5",
+          "claude-opus-5-5[1m]",
+        ],
+        [
+          "claude-fable-5-2",
+          "claude-opus-5-5",
+          "claude-opus-5-5[1m]",
+          "claude-sonnet-5-5",
+          "claude-haiku-5-5",
+        ],
+      ],
+    ] as const) {
+      f.setSettingsModels(provider, [...ids]);
+      const original = f.settingsResult;
+      const visible = f.settings.useSessionSettings();
+      assert.deepEqual(
+        visible.models.map((row) => row.id),
+        expected,
+      );
+      assert.deepEqual(
+        original.models.map((row) => row.id),
+        ids,
+      );
+      assert.equal(visible.entry, original.entry);
+      assert.equal(visible.state, original.state);
+      assert.equal(visible.apply, original.apply);
+      assert.equal(visible.save, original.save);
+      assert.equal(f.settings.useSessionSettings(), visible);
+      f.setSettingsHost("remote");
+      assert.equal(f.settings.useSessionSettings(), f.settingsResult);
+      f.setSettingsHost("local");
+    }
+  } finally {
+    f.dispose();
+  }
 });

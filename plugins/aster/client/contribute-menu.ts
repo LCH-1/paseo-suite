@@ -30,7 +30,7 @@ export function contributeMenu() {
     }
   }
   const legacy =
-    runtime[key] && (runtime[key]?.version ?? 0) < 12
+    runtime[key] && (runtime[key]?.version ?? 0) < 13
       ? runtime[key]
       : undefined;
   const disposeLegacy = legacy?.dispose.bind(legacy);
@@ -43,7 +43,7 @@ export function contributeMenu() {
     const requireModule = runtime.__r;
     let restore: (() => void) | undefined;
     const lease: MenuLease = {
-      version: 12,
+      version: 13,
       owners: 0,
       ready: Promise.resolve(),
       retry() {

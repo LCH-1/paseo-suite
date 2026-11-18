@@ -54,6 +54,38 @@ export function orderClaudeModels<T>(
     : sorted.map((entry) => entry.row);
 }
 
+export function selectableModels<T>(
+  provider: string,
+  original: T[],
+  modelId: (row: T) => string,
+): T[] {
+  let rows = original;
+  if (provider === "codex") {
+    rows = original.filter((row) => !retiredCodexModels.has(modelId(row)));
+  } else if (provider === "claude") {
+    const latest = new Map<string, number>();
+    for (const row of original) {
+      const release = claudeRelease(modelId(row));
+      if (release)
+        latest.set(
+          release.family,
+          Math.max(latest.get(release.family) ?? 0, release.version),
+        );
+    }
+    rows = orderClaudeModels(
+      original.filter((row) => {
+        const release = claudeRelease(modelId(row));
+        return !release || release.version === latest.get(release.family);
+      }),
+      modelId,
+    );
+  }
+  return rows.length === original.length &&
+    rows.every((row, i) => row === original[i])
+    ? original
+    : rows;
+}
+
 export function orderProviderModels<
   T extends {
     id: string;
@@ -67,33 +99,12 @@ export function orderProviderModels<
       !provider.modelSelection.rows
     )
       return provider;
-    const original = provider.modelSelection.rows;
-    let rows = original;
-    if (provider.id === "codex") {
-      rows = original.filter((row) => !retiredCodexModels.has(row.modelId));
-    } else if (provider.id === "claude") {
-      const latest = new Map<string, number>();
-      for (const row of original) {
-        const release = claudeRelease(row.modelId);
-        if (release)
-          latest.set(
-            release.family,
-            Math.max(latest.get(release.family) ?? 0, release.version),
-          );
-      }
-      rows = orderClaudeModels(
-        original.filter((row) => {
-          const release = claudeRelease(row.modelId);
-          return !release || release.version === latest.get(release.family);
-        }),
-        (row) => row.modelId,
-      );
-    }
-    if (
-      rows.length === original.length &&
-      rows.every((row, i) => row === original[i])
-    )
-      return provider;
+    const rows = selectableModels(
+      provider.id,
+      provider.modelSelection.rows,
+      (row) => row.modelId,
+    );
+    if (rows === provider.modelSelection.rows) return provider;
     changed = true;
     return {
       ...provider,
