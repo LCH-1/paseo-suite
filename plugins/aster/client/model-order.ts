@@ -1,4 +1,17 @@
 const families = ["mythos", "fable", "opus", "sonnet", "haiku"];
+const retiredCodexModels = new Set(["gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol"]);
+
+function claudeRelease(id: string) {
+  const match = id.match(
+    /^claude-(mythos|fable|opus|sonnet|haiku)-(\d+)(?:[-.](\d{1,2}))?(?:-\d{8})?(?:\[1m\])?$/i,
+  );
+  return match
+    ? {
+        family: match[1].toLowerCase(),
+        version: Number(match[2]) * 100 + Number(match[3] ?? 0),
+      }
+    : undefined;
+}
 
 /** Interleave each family's releases, keeping context variants in the same round. */
 export function orderClaudeModels<T>(
@@ -6,14 +19,12 @@ export function orderClaudeModels<T>(
   modelId: (row: T) => string,
 ): T[] {
   const entries = rows.map((row, index) => {
-    const match = modelId(row).match(
-      /^claude-(mythos|fable|opus|sonnet|haiku)-(\d+)(?:[-.](\d{1,2}))?(?:-\d{8})?(?:\[1m\])?$/i,
-    );
+    const release = claudeRelease(modelId(row));
     return {
       row,
       index,
-      family: match?.[1].toLowerCase(),
-      version: match ? Number(match[2]) * 100 + Number(match[3] ?? 0) : null,
+      family: release?.family,
+      version: release?.version ?? null,
     };
   });
   const releases = new Map(
@@ -52,16 +63,37 @@ export function orderProviderModels<
   let changed = false;
   const result = providers.map((provider) => {
     if (
-      provider.id !== "claude" ||
       provider.modelSelection.kind !== "models" ||
       !provider.modelSelection.rows
     )
       return provider;
-    const rows = orderClaudeModels(
-      provider.modelSelection.rows,
-      (row) => row.modelId,
-    );
-    if (rows === provider.modelSelection.rows) return provider;
+    const original = provider.modelSelection.rows;
+    let rows = original;
+    if (provider.id === "codex") {
+      rows = original.filter((row) => !retiredCodexModels.has(row.modelId));
+    } else if (provider.id === "claude") {
+      const latest = new Map<string, number>();
+      for (const row of original) {
+        const release = claudeRelease(row.modelId);
+        if (release)
+          latest.set(
+            release.family,
+            Math.max(latest.get(release.family) ?? 0, release.version),
+          );
+      }
+      rows = orderClaudeModels(
+        original.filter((row) => {
+          const release = claudeRelease(row.modelId);
+          return !release || release.version === latest.get(release.family);
+        }),
+        (row) => row.modelId,
+      );
+    }
+    if (
+      rows.length === original.length &&
+      rows.every((row, i) => row === original[i])
+    )
+      return provider;
     changed = true;
     return {
       ...provider,

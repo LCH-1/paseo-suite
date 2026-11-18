@@ -59,10 +59,16 @@ test("각 계열 최신부터 순환하고 같은 버전 변형은 함께 두며
   );
 });
 
-test("모델 브라우저는 Aster 활성 호스트만 정렬하고 검색·선택·Codex 순서와 해제를 보존한다", () => {
+test("모델 브라우저는 활성 호스트의 구버전만 숨기고 기존 선택·검색·해제를 보존한다", () => {
   const f = fixture();
   f.dispose();
-  const browser = { useModelBrowser: (options: any) => options };
+  const received: any[] = [];
+  const browser = {
+    useModelBrowser: (options: any) => {
+      received.push(options);
+      return options;
+    },
+  };
   const original = browser.useModelBrowser;
   const registry = {
     pluginRegistry: {
@@ -97,7 +103,15 @@ test("모델 브라우저는 Aster 활성 호스트만 정렬하고 검색·선�
         id: "codex",
         modelSelection: {
           kind: "models",
-          rows: [{ modelId: "codex-mini" }, { modelId: "codex" }],
+          rows: [
+            "gpt-6.1-sol",
+            "gpt-6-astra",
+            "gpt-6-sol",
+            "gpt-6.2-sol",
+            "gpt-6.2-astra",
+            "gpt-6.1-terra",
+            "custom",
+          ].map((modelId) => ({ modelId })),
         },
       },
     ];
@@ -110,24 +124,66 @@ test("모델 브라우저는 Aster 활성 호스트만 정렬하고 검색·선�
     const result = browser.useModelBrowser(options);
     assert.deepEqual(
       result.providers[0].modelSelection.rows.map((r) => r.modelId),
-      [
-        "claude-opus-5-5",
-        "claude-sonnet-5-5",
-        "claude-haiku-5-5",
-        "claude-opus-5",
-      ],
+      ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
     );
     assert.equal(result.selectedModel, options.selectedModel);
+    // The native hook still receives hidden selections in its full catalog.
+    assert.equal(received[0], options);
+    assert.equal(options.providers[0].modelSelection.rows, rows);
     assert.equal(result.onSelect, options.onSelect);
-    assert.equal(result.providers[1], providers[1]);
+    assert.deepEqual(
+      result.providers[1].modelSelection.rows.map((r) => r.modelId),
+      ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "custom"],
+    );
+    assert.equal(providers[1].modelSelection.rows.length, 7);
     assert.equal(browser.useModelBrowser(options).providers, result.providers);
     const remote = { ...options, serverId: "other" };
     assert.equal(browser.useModelBrowser(remote), remote);
-    assert.equal(orderProviderModels([providers[1]])[0], providers[1]);
+    assert.equal(orderProviderModels(result.providers), result.providers);
   } finally {
     dispose();
   }
   assert.equal(browser.useModelBrowser, original);
+});
+
+test("Claude는 계열별 최신 버전의 날짜·문맥 변형과 알 수 없는 모델을 보존한다", () => {
+  const ids = [
+    "claude-fable-5-1",
+    "claude-fable-5-2",
+    "claude-opus-5",
+    "claude-opus-5-5",
+    "claude-opus-5-5[1m]",
+    "claude-opus-5-5-20261118",
+    "claude-sonnet-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-4-5",
+    "claude-mythos-5",
+    "claude-mythos-6",
+    "claude-future-9",
+    "sonnet",
+  ];
+  const rows = ids.map((modelId) => Object.freeze({ modelId }));
+  Object.freeze(rows);
+  const providers = [
+    { id: "claude", modelSelection: { kind: "models", rows } },
+  ];
+  const visible = orderProviderModels(providers)[0].modelSelection.rows;
+  assert.deepEqual(
+    visible.map((row) => row.modelId),
+    [
+      "claude-mythos-6",
+      "claude-fable-5-2",
+      "claude-opus-5-5",
+      "claude-opus-5-5[1m]",
+      "claude-opus-5-5-20261118",
+      "claude-sonnet-5-5",
+      "claude-haiku-4-5",
+      "claude-future-9",
+      "sonnet",
+    ],
+  );
+  assert.equal(visible[2], rows[3]);
+  assert.equal(providers[0].modelSelection.rows, rows);
 });
 
 test("공급자 선택은 Claude와 Codex만 남기고 원본 목록을 보존한다", () => {

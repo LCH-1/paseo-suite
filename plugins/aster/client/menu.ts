@@ -107,16 +107,16 @@ export function installMenuPresentation(
     return sessionSettings.get(result);
   };
   const wrappedBrowser = (options: any) => {
-    if (!active(options.serverId)) return originalBrowser(options);
+    // Resolve the current model's label and callbacks against the full catalog.
+    const result = originalBrowser(options);
+    if (!active(options.serverId)) return result;
     if (!orderedProviders.has(options.providers))
       orderedProviders.set(
         options.providers,
         orderProviderModels(options.providers),
       );
     const providers = orderedProviders.get(options.providers);
-    return originalBrowser(
-      providers === options.providers ? options : { ...options, providers },
-    );
+    return providers === options.providers ? result : { ...result, providers };
   };
   const restore = () => {
     const failures = [];
