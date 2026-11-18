@@ -401,7 +401,7 @@ test("marker 없는 실패 lease는 다른 구 owner가 남아 있어도 새 코
   const current = h.lease!;
   await current.ready;
   assert.notEqual(current, legacy.lease);
-  assert.equal(current.version, 13);
+  assert.equal(current.version, 14);
   assert.equal(h.fetches, 1);
   assert.equal(legacy.signal.aborted, true);
   assert.notEqual(h.modules[901].useAgentFormState, h.originalForm);
@@ -486,14 +486,14 @@ test("이관 첫 조회 실패와 후속 재시도에도 legacy owner 보유를 
   assert.equal(h.modules[901].useAgentFormState, h.originalForm);
 });
 
-test("lease 12를 새 메뉴 lease로 교체하고 늦게 해제되는 owner를 보존한다", async (t) => {
+test("lease 13을 새 메뉴 lease로 교체하고 늦게 해제되는 owner를 보존한다", async (t) => {
   const h = harness(t),
     old = legacyInstallation(h, "ready");
-  Object.assign(old.lease, { version: 12 });
+  Object.assign(old.lease, { version: 13 });
   const release = contribute(),
     current = h.lease!;
   await current.ready;
-  assert.equal(current.version, 13);
+  assert.equal(current.version, 14);
   assert.equal(old.signal.aborted, true);
   old.first();
   old.second();
