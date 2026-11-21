@@ -24,6 +24,7 @@ import {
   type SpentAccount,
 } from "./server/accounts";
 import { homedir } from "node:os";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { syncProfileSettings } from "./server/profile-hooks";
 import { accountKey, RoutingCache } from "./server/routing-cache";
@@ -51,6 +52,7 @@ import { keepAliasesHidden } from "./server/hidden-aliases";
 import { registerAccountManagement } from "./server/account-management";
 import { providerFamily, type ProviderEntries } from "./server/provider-policy";
 import { rankAccounts, sessionLimits } from "./server/scheduler";
+import { limitNoticeKind } from "./shared/limit-notice";
 
 const NO_USAGE_READINGS =
   "Aster: Claude 계정의 사용량 정보를 확인할 수 없습니다. Paseo 사용량 화면과 각 계정의 실제 로그인 상태를 확인하세요. 이전 로그인 표시는 현재 인증 상태를 보장하지 않습니다.";
@@ -1091,7 +1093,41 @@ export default function contribute(server: PluginServerContext) {
           } else family = knownFamilies.get(agent.id) ?? null;
         }
         const selectedId = decide(family);
-        if (!authenticationFailed && !selectedId) return skip("후보 없음");
+        if (!authenticationFailed && !selectedId) {
+          if (
+            limited &&
+            boundId &&
+            new Set(eligible.map(accountKey)).size > 1
+          ) {
+            if (!family && !looked && !(await lookUp()))
+              return skip("새 턴 시작");
+            const now = Date.now();
+            // Unknown model limits could change which account returns first.
+            const spent = family
+              ? spentAccounts(eligible, reports, now, family)
+              : null;
+            const resets = spent?.map(({ resetAt }, index) =>
+              controller.knownRecoveryAt(
+                eligible[index].id,
+                resetAt,
+                now,
+                family,
+              ),
+            );
+            if (resets?.every((at) => at !== null) && stillCurrent()) {
+              signal.throwIfAborted();
+              const resetsAt = Math.min(...resets);
+              await paseo.agents.ref(agent.id).timeline.append({
+                type: "plugin",
+                id: `${limitNoticeKind}-${turnId ?? randomUUID()}`,
+                kind: limitNoticeKind,
+                version: 1,
+                data: { resetsAt },
+              });
+            }
+          }
+          return skip("후보 없음");
+        }
         if (!authenticationFailed && selectedId === binding?.accountId)
           return skip("같은 계정");
         if (controller.busy.has(agent.id)) return skip("작업 중");

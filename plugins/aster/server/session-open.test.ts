@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { LIMIT_CONTINUATION } from "./auth-recovery.ts";
+import { limitNoticeKind } from "../shared/limit-notice.ts";
 
 const fixtureAccount = {
   id: "fixture",
@@ -124,6 +125,15 @@ async function openFixture(
   const initialReports = structuredClone(reports);
   const key = "__asterTest_" + randomUUID().replaceAll("-", "");
   const sent: { agentId: string; text: string }[] = [];
+  const notices: {
+    agentId: string;
+    item: {
+      id: string;
+      kind: string;
+      version: number;
+      data: { resetsAt: number };
+    };
+  }[] = [];
   const shared = {
     reports: reports as typeof reports | null,
     settings: {} as Record<string, unknown>,
@@ -277,6 +287,11 @@ async function openFixture(
           send: async (text: string) => {
             sent.push({ agentId, text });
           },
+          timeline: {
+            append: async (item: (typeof notices)[number]["item"]) => {
+              notices.push({ agentId, item });
+            },
+          },
         }),
       },
     },
@@ -405,6 +420,7 @@ async function openFixture(
     },
     reloads,
     sent,
+    notices,
     logs,
     dispose: () => {
       console.info = info;
@@ -413,6 +429,64 @@ async function openFixture(
     },
   };
 }
+
+test("CLI가 늦게 풀리는 계정을 안내해도 대화에는 같은 모델로 먼저 복귀할 계정의 시각을 남긴다", async () => {
+  const fixture = await openFixture("two-available");
+  try {
+    const agentId = "fixture-agent";
+    assert.equal(
+      (await fixture.open())?.env?.ASTER_ACCOUNT_ID,
+      fixtureAccount.id,
+    );
+    fixture.setSnapshot(() => ({ model: "claude-fable-5-2" }));
+    const now = Date.now();
+    const early = now + 3_600_000;
+    const window = (id: string, resetsAt: number) => ({
+      id,
+      resetsAt: new Date(resetsAt).toISOString(),
+      usedPct: 100,
+    });
+    const reports = fixture.initialReports.map((entry, index) => ({
+      ...entry,
+      report: {
+        ...entry.report,
+        windows:
+          index === 0
+            ? [window("weekly", now + 12 * 3_600_000)]
+            : [
+                window("five_hour", now + 900_000),
+                window("weekly_model_fable", early),
+              ],
+      },
+    }));
+    fixture.setReports(reports);
+    const notice =
+      "You've hit your monthly spend limit · your weekly limit resets " +
+      resetsIn(12 * 3_600_000) +
+      " (Asia/Seoul)";
+    await fixture.turn(agentId, "blocked", notice);
+    assert.deepEqual(fixture.notices, [
+      {
+        agentId,
+        item: {
+          type: "plugin",
+          id: `${limitNoticeKind}-blocked`,
+          kind: limitNoticeKind,
+          version: 1,
+          data: { resetsAt: early },
+        },
+      },
+    ]);
+    assert.equal(fixture.reloads.length, 0);
+    assert.equal(fixture.sent.length, 0);
+
+    reports[1].report.windows[1].resetsAt = "";
+    await fixture.turn(agentId, "unconfirmed", notice);
+    assert.equal(fixture.notices.length, 1);
+  } finally {
+    fixture.dispose();
+  }
+});
 
 /** A reset time the way the CLI prints one that is less than a day away. */
 function resetsIn(milliseconds: number) {

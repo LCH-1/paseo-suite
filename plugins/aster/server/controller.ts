@@ -138,6 +138,17 @@ export class Controller {
     return false;
   }
 
+  /** A confirmed reset must also wait for any CLI block that applies to the same model. */
+  knownRecoveryAt(accountId: string, resetAt: number, now: number, family?: string | null) {
+    if ((this.blocked.get(accountId) ?? 0) > now) return null;
+    for (const [scope, block] of this.limits.get(accountId) ?? []) {
+      if (block.until <= now || (scope && family && scope !== family)) continue;
+      if (!block.timed) return null;
+      resetAt = Math.max(resetAt, block.until);
+    }
+    return resetAt;
+  }
+
   /** Whether telling this account's sessions apart by model would change the answer of `isBlocked`. */
   hasModelLimit(accountId: string, now: number) {
     return this.modelLimits(accountId, now).length > 0;
