@@ -17,6 +17,7 @@
   },
   "devDependencies": {
     "@getpaseo/client": "0.17.3",
+    "@getpaseo/client-compat": "npm:@getpaseo/client@0.12.0",
     "@getpaseo/plugin": "0.17.3",
     "@getpaseo/protocol": "0.17.3",
     "@types/node": "26.6.5",
