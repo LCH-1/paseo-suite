@@ -261,6 +261,12 @@ const dirty = execFileSync("git", ["status", "--porcelain"], {
   encoding: "utf8",
   windowsHide: true,
 }).trim();
+const { version: protocolVersion } = JSON.parse(
+  await fs.readFile(path.join(core, "packages/protocol/package.json"), "utf8"),
+);
+const { version: daemonVersion } = JSON.parse(
+  await fs.readFile(path.join(core, "packages/server/package.json"), "utf8"),
+);
 const lock = {
   schemaVersion: 1,
   suiteVersion: "1.0.15",
@@ -268,7 +274,7 @@ const lock = {
     repository: "https://github.com/LCH-1/paseo",
     revision,
     dirty: Boolean(dirty),
-    protocolVersion: "0.12.0",
+    protocolVersion,
   },
   plugins,
   compatibility,
@@ -299,7 +305,7 @@ await fs.writeFile(
       schemaVersion: 1,
       entrypoint: "suite/bootstrap.mjs",
       sha256: hash(bootstrap.outputFiles[0].contents),
-      daemonVersion: lock.core.protocolVersion,
+      daemonVersion,
       updateFeed: { owner: "LCH-1", repo: "paseo-suite", private: false },
     },
     null,

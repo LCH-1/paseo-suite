@@ -181,7 +181,10 @@ test("build adds " + label + " without replacing earlier app maps", () => {
     registry: "useInstalledPlugins", newWorkspaceTabs: "newWorkspaceTabsBridge", keyboardActions: "useKeyboardActionHandler", settings: "useAppSettings",
   };
   const ids = { react: 37 };
-  const lines = ['// },37,[38] name:"workspace-layout-state" ' + marker + ' agent-tab-title-line-primary'];
+  const lines = [
+    '// name:"workspace-layout-state" ' + marker + ' agent-tab-title-line-primary',
+    '__d(function(g,r,i,a,m,e,d){e.createElement=()=>{};e.useState=()=>{};e.useSyncExternalStore=()=>{};e.version="19.1.0"},37,[]);',
+  ];
   Object.entries(exports).forEach(([name, symbol], index) => {
     ids[name] = firstModuleId + index;
     lines.push(`__d(function(g,r,i,a,m,e,d){e.${symbol}=function(){}},${ids[name]},[]);`);
@@ -375,8 +378,11 @@ test("rebuild with changed module ids keeps the running app map and adds a bundl
     hostRoutes: "parseHostWorkspaceRouteFromPathname", titles: "resolveAgentTabTitle",
     registry: "useInstalledPlugins", newWorkspaceTabs: "newWorkspaceTabsBridge", keyboardActions: "useKeyboardActionHandler", settings: "useAppSettings",
   };
-  const ids = { react: 37 };
-  const lines = ['// },37,[38] name:"workspace-layout-state" sidebar-activity-tabs agent-tab-title-line-primary'];
+  const ids = { react: 42 };
+  const lines = [
+    '// name:"workspace-layout-state" sidebar-activity-tabs agent-tab-title-line-primary',
+    '__d(function(g,r,i,a,m,e,d){e.createElement=()=>{};e.useState=()=>{};e.useSyncExternalStore=()=>{};e.version="19.2.0"},42,[]);',
+  ];
   Object.entries(exports).forEach(([name, symbol], index) => {
     ids[name] = 40000 + index;
     lines.push(`__d(function(g,r,i,a,m,e,d){e.${symbol}=function(){}},${ids[name]},[]);`);

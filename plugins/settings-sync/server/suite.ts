@@ -14,12 +14,7 @@ export default function contribute(server: PluginServerContext) {
     if (state.status !== "ready") throw new Error(state.error);
     return state.values[id];
   };
-  const backup = contributeBackup({ ...server,
-    handle: (contract, handler) => server.handle(contract, async (input, context) => {
-      if (!await enabled("backup")) throw new Error("Settings Sync: 설정 백업이 비활성화되어 있습니다.");
-      return handler(input, context);
-    }),
-  });
+  const backup = contributeBackup(server, () => enabled("backup"));
   const relay = registerCredentialSharing(server, paseoHome(),
     () => atomicWrite(path.join(paseoHome(), "settings-sync", "credential-revision"), randomUUID()),
     () => enabled("relay"));

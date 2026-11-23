@@ -265,6 +265,7 @@ async function openFixture(
     "data:text/javascript;base64," +
       Buffer.from(bundled.outputFiles[0].contents).toString("base64")
   );
+  let storedTimeline: { turnId: string; item: { type: string; text: string } }[] = [];
   const context = {
     signal: new AbortController().signal,
     paseo: {
@@ -288,6 +289,7 @@ async function openFixture(
             sent.push({ agentId, text });
           },
           timeline: {
+            refetch: async () => ({ entries: storedTimeline }),
             append: async (item: (typeof notices)[number]["item"]) => {
               notices.push({ agentId, item });
             },
@@ -393,6 +395,9 @@ async function openFixture(
     },
     setUsageGate: (next: typeof shared.usageGate) => {
       shared.usageGate = next;
+    },
+    setTimeline: (entries: typeof storedTimeline) => {
+      storedTimeline = entries;
     },
     emit: async (name: string, payload: unknown) =>
       events.get(name)?.(payload, context),
@@ -791,16 +796,20 @@ test("실제 CLI 한도 응답 뒤 주간 창이 빠진 부분 사용량 계정�
     fixture.setReports(fixture.initialReports);
     const agent = { id: "fixture-agent", provider: "claude" };
     await fixture.emit("agent.turn_started", { agent, turnId: "turn-1" });
+    fixture.setTimeline([
+      {
+        turnId: "turn-1",
+        item: {
+          type: "assistant_message",
+          text: "You've hit your weekly limit · resets Nov 14, 1pm (Asia/Seoul)",
+        },
+      },
+      { turnId: "turn-2", item: { type: "assistant_message", text: "아직 진행 중" } },
+    ]);
     await fixture.emit("agent.turn_ended", {
       agent,
       turnId: "turn-1",
       outcome: { kind: "completed" },
-      timeline: [
-        {
-          type: "assistant_message",
-          text: "You've hit your weekly limit · resets Nov 14, 1pm (Asia/Seoul)",
-        },
-      ],
     });
     assert.equal(fixture.reloads.length, 1);
     assert.equal(fixture.reloads[0].env.ASTER_ACCOUNT_ID, "recovered");

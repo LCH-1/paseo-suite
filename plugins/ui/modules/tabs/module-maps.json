@@ -1735,5 +1735,17 @@
     "registry": 3682,
     "newWorkspaceTabs": 5026,
     "tabPresence": 4139
+  },
+  "original@92bf0dc80139": {
+    "react": 36,
+    "rows": 5275,
+    "presentation": 5387,
+    "navigation": 3928,
+    "sessions": 3801,
+    "layouts": 3864,
+    "snapshots": 4417,
+    "hostRoutes": 3934,
+    "keyboardActions": 4592,
+    "settings": 1006
   }
 }

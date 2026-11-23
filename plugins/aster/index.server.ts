@@ -895,7 +895,8 @@ export default function contribute(server: PluginServerContext) {
     }),
     server.on(
       "agent.turn_ended",
-      async ({ agent, turnId, outcome, timeline }, { paseo, signal }) => {
+      async (event, { paseo, signal }) => {
+        const { agent, turnId, outcome } = event;
         const activeTurn = startedTurns.get(agent.id);
         const revision = turnRevisions.get(agent.id);
         const startedAt = turnStarts.get(agent.id);
@@ -920,9 +921,27 @@ export default function contribute(server: PluginServerContext) {
           )
         )
           return;
-        const subscriptionFailed = needsSubscriptionRecovery(outcome, timeline);
+        let timeline: readonly { type: string; text?: string }[] | null = null;
+        if ("timeline" in event && Array.isArray(event.timeline)) {
+          timeline = event.timeline;
+        } else if (turnId != null) {
+          try {
+            const page = await paseo.agents.ref(agent.id).timeline.refetch({
+              direction: "tail",
+              limit: 1,
+              wholeTurns: true,
+            });
+            const entries = page.entries.filter((entry) => entry.turnId === turnId);
+            if (entries.length > 0) timeline = entries.map(({ item }) => item);
+          } catch (error) {
+            signal.throwIfAborted();
+            console.warn(`[aster] session ${agent.id}: turn history unavailable`, error);
+          }
+        }
+        if (!stillCurrent()) return;
+        const subscriptionFailed = needsSubscriptionRecovery(outcome, timeline ?? []);
         const authenticationFailed =
-          !subscriptionFailed && needsAuthenticationRecovery(outcome, timeline);
+          !subscriptionFailed && needsAuthenticationRecovery(outcome, timeline ?? []);
         if (bootstrapping.delete(agent.id)) reader.invalidate();
         if (
           (authenticationFailed || subscriptionFailed) &&
@@ -938,7 +957,7 @@ export default function contribute(server: PluginServerContext) {
         let limit =
           authenticationFailed || subscriptionFailed
             ? null
-            : limitSignal(outcome, timeline);
+            : limitSignal(outcome, timeline ?? []);
         const limited = limit !== null;
         if (
           outcome.kind === "failed" &&
@@ -1178,6 +1197,7 @@ export default function contribute(server: PluginServerContext) {
         const pause = (why: string) =>
           console.info(`[aster] session ${agent.id}: 이어가기 생략 (${why})`);
         // The continuation's own turn can hit a limit too; one real request gets one continuation.
+        if (!timeline) return pause("종료된 작업의 기록을 확인할 수 없음");
         if (continuedAfterLimit(timeline)) return pause("이미 한 번 이어감");
         const previous = sameAccount(accounts, boundId);
         const next = controller.bindings.get(agent.id)?.accountId;
