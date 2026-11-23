@@ -1937,5 +1937,24 @@
     "registry": 3840,
     "newWorkspaceTabs": 5244,
     "tabPresence": 4608
+  },
+  "sidebarActivity@644d1c3d9655": {
+    "react": 36,
+    "rows": 5295,
+    "presentation": 5413,
+    "navigation": 3889,
+    "sessions": 3825,
+    "layouts": 3784,
+    "snapshots": 4423,
+    "hostRoutes": 3896,
+    "tabGroups": 5300,
+    "keyboardActions": 4611,
+    "settings": 1006,
+    "reopen": 5445,
+    "shortcuts": 4533,
+    "titles": 4490,
+    "registry": 3840,
+    "newWorkspaceTabs": 5244,
+    "tabPresence": 4608
   }
 }
