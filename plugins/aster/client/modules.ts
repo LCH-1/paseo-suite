@@ -15,7 +15,11 @@ const menuModuleNames = [
 ] as const;
 export type MenuModuleMap = Record<(typeof menuModuleNames)[number], number>;
 
-function parseExportModule(source: string, symbol: string, optional = false) {
+export function parseExportModule(
+  source: string,
+  symbol: string,
+  optional = false,
+) {
   const lines = source.split("\n");
   const candidates = lines.flatMap((line) => {
     const factory = line.match(/^__d\(function\(([^)]*)\)/);

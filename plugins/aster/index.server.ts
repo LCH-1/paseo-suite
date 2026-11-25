@@ -20,6 +20,7 @@ import {
   spentAccounts,
   stateDirectory,
   usageConfirmsNewLogin,
+  usageLoginReportIds,
   UsageReader,
   type Account,
   type SpentAccount,
@@ -485,6 +486,9 @@ export default function contribute(server: PluginServerContext) {
               base: "claude" as const,
               label: account.email ?? account.id,
               loginLost,
+              usageReportIds: loginLost
+                ? usageLoginReportIds(account, reports)
+                : undefined,
               status: !subscribed
                 ? loginLost
                   ? "구독 종료 · 로그인 풀림 · 자동 제외"

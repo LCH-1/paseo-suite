@@ -76,6 +76,7 @@ export interface AccountStatus {
   label: string;
   status: string;
   loginLost?: boolean;
+  usageReportIds?: string[];
 }
 
 async function json(file: string, fallback: unknown): Promise<unknown> {
@@ -557,13 +558,17 @@ export function registerAccountManagement(
       registeredClaudeAccounts(),
     ]);
     return {
-      accounts: accounts.map(({ loginLost, ...account }) => ({
-        ...account,
-        canRelogin:
+      accounts: accounts.map(({ loginLost, usageReportIds, ...account }) => {
+        const canRelogin =
           loginLost === true &&
           account.base === "claude" &&
-          registered.some((entry) => entry.id === account.id),
-      })),
+          registered.some((entry) => entry.id === account.id);
+        return {
+          ...account,
+          canRelogin,
+          usageReportIds: canRelogin ? usageReportIds : undefined,
+        };
+      }),
       flows: pending.slice(-8).map((flow) => ({
         id: flow.id,
         base: flow.base,

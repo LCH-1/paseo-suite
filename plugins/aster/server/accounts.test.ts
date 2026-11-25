@@ -17,6 +17,7 @@ import {
   exhaustedModels,
   exhaustedSurfaces,
   spentAccounts,
+  usageLoginReportIds,
   type Account,
 } from "./accounts.ts";
 import { createHash } from "node:crypto";
@@ -1095,6 +1096,18 @@ test("이메일 없는 Windows 만료 보고서도 해당 로컬 저장소에만
       ),
     sourceId: "claude",
   };
+  const noQuota = {
+    ...file,
+    report: { status: "unavailable", problem: { kind: "no_quota" } },
+  };
+  assert.deepEqual(
+    usageLoginReportIds(account, [expired, file, noQuota, report()]),
+    [expired.id, file.id],
+  );
+  assert.deepEqual(
+    usageLoginReportIds({ ...account, home: "C:/different" }, [expired, file]),
+    [],
+  );
   assert.equal(
     expiredAccounts([account, { ...account, id: "duplicate" }], [file], now)
       .length,
