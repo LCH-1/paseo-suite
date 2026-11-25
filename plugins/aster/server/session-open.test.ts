@@ -946,6 +946,25 @@ test("모델 계열 한도는 같은 계정의 다른 모델 세션을 옮기지
   }
 });
 
+test("완료로 기록된 OAuth 만료 응답은 정상 계정으로 연결을 바꾸고 요청은 재전송하지 않는다", async () => {
+  const fixture = await openFixture("two-available");
+  try {
+    fixture.setSettings({ continueAfterLimitSwitch: true });
+    assert.equal((await fixture.open())?.env.ASTER_ACCOUNT_ID, "fixture");
+    await fixture.turn(
+      "fixture-agent",
+      "turn-1",
+      "Failed to authenticate. API Error: 401 OAuth access token has expired. Re-authenticate to continue.",
+    );
+    assert.equal(fixture.reloads.length, 1);
+    assert.equal(fixture.reloads[0].env.ASTER_ACCOUNT_ID, "recovered");
+    assert.equal(fixture.sent.length, 0);
+    logged(fixture, /인증 실행 환경 새로고침 fixture → recovered/);
+  } finally {
+    fixture.dispose();
+  }
+});
+
 test("이어가기 설정을 켠 경우에만 한도 전환 뒤 이어가기 메시지를 한 번 보낸다", async (t) => {
   const fixture = await openFixture("two-available");
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
