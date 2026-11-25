@@ -1,7 +1,8 @@
 const authenticationMessage = /^(?:Failed to authenticate:|OAuth session expired and could not be refreshed(?:[.!]|$)|Not logged in\s*[·-]\s*Please run \/login)/i;
 const isAuthenticationMessage = (message: string) => authenticationMessage.test(message)
   || /^Invalid API key\s*[·-]\s*Please run \/login/i.test(message)
-  || /^API Error:\s*40[13]\b/i.test(message) && /authentication_error|OAuth (?:access )?token.*(?:expired|revoked)|invalid (?:bearer|access) token/i.test(message);
+  || /^(?:Failed to authenticate\.\s+)?API Error:\s*40[13]\b/i.test(message)
+    && /authentication_error|OAuth (?:access )?token.*(?:expired|revoked)|invalid (?:bearer|access) token/i.test(message);
 
 // A status code counts only beside its own label or reason phrase: the same digits also sit in ports, line numbers and exit codes.
 const httpStatus = (codes: string) =>
