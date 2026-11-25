@@ -19,6 +19,7 @@ import {
   readSettings,
   spentAccounts,
   stateDirectory,
+  usageConfirmsNewLogin,
   UsageReader,
   type Account,
   type SpentAccount,
@@ -44,6 +45,7 @@ import {
   SubscriptionGuard,
 } from "./server/subscription";
 import { usageRevision } from "./server/usage-revision";
+import { readClaudeRoutingHealth } from "./server/credential-health";
 import { UsageWarmer } from "./server/usage-warmer";
 import { registerLegacyCredentialRpc } from "./server/legacy-credential-rpc";
 import { closeLocalDaemons } from "./server/local-daemon";
@@ -182,6 +184,7 @@ export default function contribute(server: PluginServerContext) {
                 lifetime.signal,
               ),
             );
+          await refreshChangedLogin();
         })
         .catch(() => undefined),
     30_000,
@@ -195,7 +198,86 @@ export default function contribute(server: PluginServerContext) {
   const routes = new RoutingCache(join(stateDirectory, "routing-cache"));
   const refreshing = new Set<string>();
   const excluded = new Set<string>();
+  const openedLogins = new Map<
+    string,
+    { accountId: string; expiresAt: number | undefined }
+  >();
+  let refreshingChangedLogin = false;
+  const refreshChangedLogin = async () => {
+    if (refreshingChangedLogin || lifetime.signal.aborted) return;
+    refreshingChangedLogin = true;
+    try {
+      const health = await readClaudeRoutingHealth(paseoHome);
+      for (const [agentId, login] of openedLogins) {
+        const expiry = health.get(login.accountId)?.expiresAt;
+        if (expiry === undefined || expiry <= Date.now()) continue;
+        if (login.expiresAt === undefined) {
+          login.expiresAt = expiry;
+          continue;
+        }
+        if (
+          expiry <= login.expiresAt ||
+          controller.bindings.get(agentId)?.accountId !== login.accountId
+        )
+          continue;
+        const unavailable = () =>
+          excluded.has(agentId) ||
+          refreshing.has(agentId) ||
+          controller.busy.has(agentId) ||
+          controller.pendingPermission.has(agentId);
+        if (unavailable()) continue;
+        const { command } = await readSettings();
+        if (openedLogins.get(agentId) !== login || unavailable()) continue;
+        refreshing.add(agentId);
+        try {
+          await runPaseo(
+            command,
+            ["agent", "reload", agentId, "--json", "--home", paseoHome],
+            lifetime.signal,
+          );
+        } catch {
+          // Put this session at the end so one busy or unavailable session cannot hold up the others.
+          const current = openedLogins.get(agentId);
+          if (
+            current === login ||
+            (current?.accountId === login.accountId && current.expiresAt === expiry)
+          ) {
+            openedLogins.delete(agentId);
+            openedLogins.set(agentId, login);
+          }
+          if (!lifetime.signal.aborted)
+            console.info("[aster] Claude 재연결을 다음 인증 확인에서 다시 시도합니다.");
+        } finally {
+          refreshing.delete(agentId);
+        }
+        // At most one reopen per watcher pass; avoid a burst after a shared account refresh.
+        break;
+      }
+    } finally {
+      refreshingChangedLogin = false;
+    }
+  };
   const authenticationRecovery = new Set<string>();
+  const authFailures = new Map<string, number>();
+  const loginUnavailable =
+    (
+      health: Awaited<ReturnType<typeof readClaudeRoutingHealth>>,
+      reports: Awaited<ReturnType<typeof readUsage>> = [],
+    ) =>
+    (account: Account) => {
+      const now = Date.now();
+      const key = accountKey(account);
+      const failedAt = authFailures.get(key);
+      if (failedAt !== undefined) {
+        if (!usageConfirmsNewLogin(account, reports, failedAt, now)) return true;
+        authFailures.delete(key);
+      }
+      const local = health.get(account.id);
+      return (
+        !!local && !local.canRefreshLocally && local.expiresAt <= now &&
+        !usageConfirmsNewLogin(account, reports, local.expiresAt, now)
+      );
+    };
   const startedTurns = new Map<string, string | null>();
   const turnRevisions = new Map<string, number>();
   const turnStarts = new Map<string, number>();
@@ -217,18 +299,22 @@ export default function contribute(server: PluginServerContext) {
   const withAccount = (
     request: PluginSessionOpenRequest,
     account: Account,
-  ) => ({
-    ...request,
-    env: {
-      ...request.env,
-      CLAUDE_CONFIG_DIR: account.home,
-      CLAUDE_SECURESTORAGE_CONFIG_DIR: accountSecureDirectory(account),
-      ...(process.platform === "win32"
-        ? { CLAUDE_CODE_FORCE_WINDOWS_CREDMAN: "1" }
-        : {}),
-      ASTER_ACCOUNT_ID: account.id,
-    },
-  });
+    expiresAt: number | undefined,
+  ) => {
+    openedLogins.set(request.agentId, { accountId: account.id, expiresAt });
+    return {
+      ...request,
+      env: {
+        ...request.env,
+        CLAUDE_CONFIG_DIR: account.home,
+        CLAUDE_SECURESTORAGE_CONFIG_DIR: accountSecureDirectory(account),
+        ...(process.platform === "win32"
+          ? { CLAUDE_CODE_FORCE_WINDOWS_CREDMAN: "1" }
+          : {}),
+        ASTER_ACCOUNT_ID: account.id,
+      },
+    };
+  };
   const restoreRoute = async (
     agentId: string,
     accounts: Account[],
@@ -347,17 +433,19 @@ export default function contribute(server: PluginServerContext) {
           );
           const settings = await readSettings();
           const reports = await readUsage(settings.command, signal);
+          const unavailable = loginUnavailable(await readClaudeRoutingHealth(paseoHome), reports);
+          const routable = eligible.filter((account) => !unavailable(account));
           const ranked = new Set(
             rankAccounts(
-              mapReports(eligible, reports, settings.capacities),
+              mapReports(routable, reports, settings.capacities),
               Date.now(),
             ).map((entry) => entry.account.id),
           );
           const startable = new Set(
-            bootstrapAccounts(eligible, reports).map((entry) => entry.id),
+            bootstrapAccounts(routable, reports).map((entry) => entry.id),
           );
           return accounts.map((account) => {
-            const loginLost = needsLogin(account, reports);
+            const loginLost = unavailable(account) || needsLogin(account, reports);
             const resumesAt = exhaustedUntil(account, reports);
             const subscribed = eligible.some(
               (entry) => entry.id === account.id,
@@ -494,7 +582,7 @@ export default function contribute(server: PluginServerContext) {
             const subscriptionStarted = Date.now();
             // A known allowed subscription opens the session while its due check runs behind it;
             // a denial or an account never checked is still waited for.
-            const eligible = await subscriptions.filter(
+            let eligible = await subscriptions.filter(
               accounts,
               async () => (await paseo.config.get()).config.providers ?? {},
               signal,
@@ -504,21 +592,26 @@ export default function contribute(server: PluginServerContext) {
               },
             );
             timing.subscription = Date.now() - subscriptionStarted;
+            const health = await readClaudeRoutingHealth(paseoHome);
             if (!eligible.length && accounts.length)
               throw new AccountUnavailable(
                 "Aster: 현재 Claude Code 구독을 사용할 수 있는 계정이 없습니다. 기존 대화와 로그인은 유지됩니다.",
               );
-            const preserveAccount = () => {
+            const preserveAccount = (reports?: Awaited<ReturnType<typeof readUsage>>) => {
               const id =
                 controller.bindings.get(request.agentId)?.accountId ??
                 request.env.ASTER_ACCOUNT_ID ??
                 (request.provider !== "claude" ? request.provider : null);
               const account = eligible.find((entry) => entry.id === id);
+              if (account && loginUnavailable(health, reports)(account))
+                throw new AccountUnavailable(
+                  "Aster: 이전 Claude 계정의 인증이 확인되지 않았습니다. 정상 계정의 사용량을 다시 확인한 뒤 연결할 수 있습니다.",
+                );
               if (!account && id && accounts.some((entry) => entry.id === id))
                 throw new AccountUnavailable(
                   "Aster: 기존 계정의 구독을 사용할 수 없고 전환할 계정의 한도를 확인하지 못했습니다. 잠시 후 다시 시도하세요.",
                 );
-              return account ? withAccount(request, account) : undefined;
+              return account ? withAccount(request, account, health.get(account.id)?.expiresAt) : undefined;
             };
             // A null model is the provider's default, which only the running session can name.
             const requested = (request as { model?: string | null }).model;
@@ -589,6 +682,12 @@ export default function contribute(server: PluginServerContext) {
               );
               return preserved;
             }
+            const unavailable = loginUnavailable(health, reports);
+            eligible = eligible.filter((account) => !unavailable(account));
+            if (!eligible.length && accounts.some(unavailable))
+              throw new AccountUnavailable(
+                "Aster: 자동 선택할 수 있는 Claude 로그인이 없습니다. 계정의 로그인 상태를 확인하세요.",
+              );
             const readings = mapReports(eligible, reports, settings.capacities);
             const nothingSelectable = () =>
               readings.length === 0 ? NO_USAGE_READINGS : NO_SELECTABLE_ACCOUNT;
@@ -788,7 +887,7 @@ export default function contribute(server: PluginServerContext) {
                     ? `[aster] session ${request.agentId}: 모든 계정의 ${family} 한도 소진, 기존 환경으로 재개`
                     : `[aster] session ${request.agentId}: 선택 가능한 사용량 정보 없음, 기존 환경으로 재개`,
                 );
-                const preserved = preserveAccount();
+                const preserved = preserveAccount(reports);
                 remember(family);
                 return preserved;
               }
@@ -800,7 +899,7 @@ export default function contribute(server: PluginServerContext) {
               console.info(
                 `[aster] session ${request.agentId}: 계정 선택 중 턴 시작, 본체가 모델 변경 다시 열기를 취소하므로 ${account.id} 배정 보류`,
               );
-              return preserveAccount();
+              return preserveAccount(reports);
             }
             controller.bind(request.agentId, account.id, Date.now());
             await routes.save(
@@ -819,7 +918,7 @@ export default function contribute(server: PluginServerContext) {
                     : ""),
             );
             remember(family);
-            return withAccount(request, account);
+            return withAccount(request, account, health.get(account.id)?.expiresAt);
           });
         } catch (error) {
           signal.throwIfAborted();
@@ -873,6 +972,7 @@ export default function contribute(server: PluginServerContext) {
     server.on("agent.closed", ({ agent }) => {
       if (!refreshing.has(agent.id)) {
         controller.close(agent.id);
+        openedLogins.delete(agent.id);
         excluded.delete(agent.id);
         authenticationRecovery.delete(agent.id);
         startedTurns.delete(agent.id);
@@ -884,6 +984,7 @@ export default function contribute(server: PluginServerContext) {
     }),
     server.on("agent.archived", ({ agent }) => {
       controller.close(agent.id);
+      openedLogins.delete(agent.id);
       excluded.delete(agent.id);
       authenticationRecovery.delete(agent.id);
       startedTurns.delete(agent.id);
@@ -972,11 +1073,14 @@ export default function contribute(server: PluginServerContext) {
         const boundId =
           binding?.accountId ??
           (agent.provider !== "claude" ? agent.provider : null);
+        if (authenticationFailed)
+          for (const account of sameAccount(accounts, boundId))
+            authFailures.set(accountKey(account), Date.now());
         if (subscriptionFailed) {
           const failed = accounts.find((account) => account.id === boundId);
           if (failed) await subscriptions.deny(failed, stillCurrent);
         }
-        const eligible = await subscriptions.filter(
+        let eligible = await subscriptions.filter(
           accounts,
           async () => (await paseo.config.get()).config.providers ?? {},
           signal,
@@ -985,11 +1089,15 @@ export default function contribute(server: PluginServerContext) {
         let reports: Awaited<ReturnType<typeof readUsage>> = [];
         try {
           reports = await readUsage(settings.command, signal);
+          const unavailable = loginUnavailable(await readClaudeRoutingHealth(paseoHome), reports);
+          eligible = eligible.filter((account) => !unavailable(account));
           readings = mapReports(eligible, reports, settings.capacities);
         } catch (error) {
           signal.throwIfAborted();
           // The CLI's own notice still blocks the account while the usage lookup is down.
           if (!trouble) throw error;
+          const unavailable = loginUnavailable(await readClaudeRoutingHealth(paseoHome));
+          eligible = eligible.filter((account) => !unavailable(account));
           readings = [];
         }
         signal.throwIfAborted();
@@ -1093,7 +1201,7 @@ export default function contribute(server: PluginServerContext) {
           } else family = knownFamilies.get(agent.id) ?? null;
         }
         const selectedId = decide(family);
-        if (!authenticationFailed && !selectedId) {
+        if (!selectedId) {
           if (
             limited &&
             boundId &&

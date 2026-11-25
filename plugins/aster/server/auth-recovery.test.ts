@@ -9,6 +9,7 @@ const completed = { kind: "completed" };
 test("실패 코드와 성공 결과에 실린 실제 인증 오류를 감지한다", () => {
   assert.equal(needsAuthenticationRecovery(failed), true);
   assert.equal(needsAuthenticationRecovery({ kind: "failed", error: { message: "Claude run failed", code: "authentication_failed" } }), true);
+  assert.equal(needsAuthenticationRecovery({ kind: "failed", error: { message: "OAuth refresh request failed", code: "authentication_error" } }), true);
   assert.equal(needsAuthenticationRecovery(completed, [{ type: "assistant_message", text: error }]), true);
   assert.equal(needsAuthenticationRecovery(completed, [{ type: "assistant_message", text: "Not logged in · Please run /login" }]), true);
 });

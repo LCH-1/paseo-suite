@@ -429,6 +429,20 @@ function deniesUsage(report: z.infer<typeof reportsSchema>[number]) {
   );
 }
 
+export function usageConfirmsNewLogin(
+  account: Account,
+  reports: z.infer<typeof reportsSchema>,
+  since: number,
+  now = Date.now(),
+) {
+  const newest = matchingReports(account, reports)
+    .filter((entry) => fetchedAt(entry) > since && fetchedAt(entry) <= now)
+    .sort((a, b) => fetchedAt(b) - fetchedAt(a) ||
+      Number(deniesUsage(b)) - Number(deniesUsage(a)))[0];
+  return newest?.report.status === "available" && !deniesUsage(newest) &&
+    now - fetchedAt(newest) <= policy.maxAge;
+}
+
 export function mapReports(
   accounts: Account[],
   reports: z.infer<typeof reportsSchema>,

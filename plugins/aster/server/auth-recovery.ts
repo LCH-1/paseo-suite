@@ -170,7 +170,7 @@ export function needsAuthenticationRecovery(
   if (outcome.kind === "canceled") return false;
   if (outcome.kind === "failed" && outcome.error && (
     isAuthenticationMessage(outcome.error.message.trim()) ||
-    /^(?:authentication_failed|invalid_authentication|unauthorized)$/i.test(outcome.error.code ?? "")
+    /^(?:authentication_error|authentication_failed|invalid_authentication|unauthorized)$/i.test(outcome.error.code ?? "")
   )) return true;
   for (let index = timeline.length - 1; index >= 0; index--) {
     const item = timeline[index];

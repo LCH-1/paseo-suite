@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CredentialSharing, registerCredentialSharing, renewalEnvironment, renewalProviders, renewWithCli, vaultRenewalEnvironment, withoutRefreshToken } from "./credential-sharing";
 import { parseBundle } from "./credential-runtime.js";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { CredentialState, SharedCredential } from "./credential-types";
@@ -237,11 +237,34 @@ test("갱신 표시가 붙은 토큰도 저장 형식 검사를 통과해 프로
   assert.doesNotThrow(() => parseBundle({ version: 1, records: [stripped] }));
 });
 
-function registered(home: string) {
+function registered(home: string, enabled?: () => Promise<boolean>) {
   const handlers = new Map<string, Function>();
-  const cleanups = registerCredentialSharing({ handle(contract: any, handler: any) { handlers.set(contract.name, handler); } } as any, home, () => {});
+  const cleanups = registerCredentialSharing({ handle(contract: any, handler: any) { handlers.set(contract.name, handler); } } as any, home, () => {}, enabled);
   return { handlers, dispose: () => cleanups.forEach((dispose) => dispose()) };
 }
+
+test("인증 전달을 꺼도 로컬 로그인 확인 타이머가 동작한다", async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), "settings-sync-local-renew-"));
+  await writeFile(path.join(home, "config.json"), JSON.stringify({ agents: { providers: {} } }));
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const { handlers, dispose } = registered(home, async () => false);
+  try {
+    await assert.rejects(handlers.get("sync.credentials.status.request")!({}, {}), /비활성화/);
+    t.mock.timers.tick(3 * 60_000);
+    const health = path.join(home, "settings-sync", "claude-routing-health.json");
+    let raw: string | undefined;
+    for (let i = 0; i < 1000 && raw === undefined; i++) {
+      raw = await readFile(health, "utf8").catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return undefined;
+      });
+    }
+    assert.deepEqual(JSON.parse(raw ?? "null"), { version: 1, accounts: [] });
+  } finally {
+    dispose();
+    await rm(home, { recursive: true, force: true });
+  }
+});
 
 test("작업 상태는 요청받았을 때만 데몬의 에이전트 목록에서 읽어 상태에 싣는다", async () => {
   const { handlers, dispose } = registered(await mkdtemp(path.join(tmpdir(), "settings-sync-activity-")));

@@ -151,6 +151,7 @@ async function openFixture(
     /** The next marker check finds a login change, without a marker file to watch. */
     loginRelayed: false,
     revisionHome: options.revisionHome,
+    routingHealth: new Map<string, { expiresAt: number; canRefreshLocally: boolean }>(),
     /** How many marker checks have finished, and how many usage reads started. */
     revisionChecks: 0,
     usageReads: 0,
@@ -231,6 +232,10 @@ async function openFixture(
     ],
     ["./server/provider-policy", "export const providerFamily=id=>id"],
     ["./server/usage-warmer", `export * from ${actual("./usage-warmer.ts")}`],
+    [
+      "./server/credential-health",
+      `export async function readClaudeRoutingHealth(){return globalThis[${JSON.stringify(key)}].routingHealth}`,
+    ],
   ]);
   const bundled = await build({
     entryPoints: [
@@ -366,6 +371,9 @@ async function openFixture(
     },
     setReports: (next: typeof reports | null) => {
       shared.reports = next;
+    },
+    setRoutingHealth: (id: string, expiresAt: number, canRefreshLocally: boolean) => {
+      shared.routingHealth.set(id, { expiresAt, canRefreshLocally });
     },
     setSettings: (next: Record<string, unknown>) => {
       shared.settings = next;
@@ -960,6 +968,63 @@ test("완료로 기록된 OAuth 만료 응답은 정상 계정으로 연결을 �
     assert.equal(fixture.reloads[0].env.ASTER_ACCOUNT_ID, "recovered");
     assert.equal(fixture.sent.length, 0);
     logged(fixture, /인증 실행 환경 새로고침 fixture → recovered/);
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test("갱신할 수 없는 만료 계정은 다음 대화 열기와 기존 연결 복구에서 제외한다", async () => {
+  const fixture = await openFixture("two-available");
+  try {
+    const expiry = Date.now() - 10_000;
+    const reports = structuredClone(fixture.initialReports);
+    reports[0].fetchedAt = new Date(expiry - 1).toISOString();
+    fixture.setRoutingHealth("fixture", expiry, false);
+    fixture.setReports(reports);
+    assert.equal((await fixture.open())?.env.ASTER_ACCOUNT_ID, "recovered");
+    fixture.setReports([reports[0]]);
+    await assert.rejects(
+      fixture.open({ agentId: "new", reason: "create", env: {} }),
+      /사용량 정보를 확인할 수 없습니다/,
+    );
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test("사용량을 조회하지 못해도 인증 실패가 확인된 계정은 다시 쓰지 않는다", async () => {
+  const fixture = await openFixture("two-available");
+  try {
+    assert.equal((await fixture.open())?.env.ASTER_ACCOUNT_ID, "fixture");
+    fixture.setReports(null);
+    await fixture.turn("fixture-agent", "turn-1", "Failed to authenticate. API Error: 401 OAuth access token has expired.");
+    assert.equal(fixture.reloads.length, 0);
+    await assert.rejects(fixture.open({ reason: "refresh" }), /이전 Claude 계정의 인증/);
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test("갱신된 로그인은 유휴 대화에 한 번만 반영하고 진행 중인 턴은 건드리지 않는다", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const fixture = await openFixture("two-available");
+  try {
+    fixture.setRoutingHealth("fixture", Date.now() + 60_000, false);
+    assert.equal((await fixture.open())?.env.ASTER_ACCOUNT_ID, "fixture");
+    const agent = { id: "fixture-agent", provider: "claude" };
+    await fixture.emit("agent.turn_started", { agent, turnId: "active" });
+    fixture.setRoutingHealth("fixture", Date.now() + 3_600_000, false);
+    t.mock.timers.tick(30_000);
+    await settle();
+    assert.equal(fixture.reloads.length, 0);
+    await fixture.emit("agent.turn_ended", { agent, turnId: "active", outcome: { kind: "canceled" }, timeline: [] });
+    t.mock.timers.tick(30_000);
+    await until(() => fixture.reloads.length === 1);
+    assert.equal(fixture.reloads[0].env.ASTER_ACCOUNT_ID, "fixture");
+    assert.equal(fixture.sent.length, 0);
+    t.mock.timers.tick(30_000);
+    await settle();
+    assert.equal(fixture.reloads.length, 1);
   } finally {
     fixture.dispose();
   }
