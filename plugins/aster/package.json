@@ -1,6 +1,6 @@
 {
   "name": "paseo-aster",
-  "version": "0.3.33",
+  "version": "0.3.34",
   "paseoRuntimeAssets": [
     "server/codex-proxy.mjs",
     "server/codex-runtime.mjs",

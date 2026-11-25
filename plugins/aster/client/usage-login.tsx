@@ -16,6 +16,7 @@ import {
 } from "../../ui/client/bundle-modules";
 import { accountsRpc } from "../shared/accounts-rpc";
 import { parseExportModule } from "./modules";
+import { contributeUsageOrder } from "./usage-order";
 
 type InstalledPlugin = {
   invoke(method: string, input: unknown): Promise<unknown>;
@@ -203,6 +204,7 @@ export function contributeUsageLogin() {
     ...new Set(Array.from(document.scripts, (script) => script.src)),
   ].filter((src) => /\/index-[a-f0-9]+\.js(?:\?.*)?$/.test(src));
   if (urls.length !== 1) return () => {};
+  const stopUsageOrder = contributeUsageOrder(urls[0], requireModule);
 
   if (!runtime.__PASEO_ASTER_USAGE_LOGIN__) {
     const lifetime = new AbortController();
@@ -259,6 +261,7 @@ export function contributeUsageLogin() {
   const lease = runtime.__PASEO_ASTER_USAGE_LOGIN__;
   lease.owners++;
   return () => {
+    stopUsageOrder();
     if (--lease.owners !== 0) return;
     lease.dispose();
     if (runtime.__PASEO_ASTER_USAGE_LOGIN__ === lease) {
