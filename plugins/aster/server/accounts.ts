@@ -401,17 +401,26 @@ export function needsLogin(
   const matching = matchingReports(account, reports);
   if (matching.some((entry) => entry.report.status === "available"))
     return false;
+  return matching.length === 0 || matching.some(isLoginProblem);
+}
+
+function isLoginProblem({ report }: Report) {
   return (
-    matching.length === 0 ||
-    matching.some(
-      ({ report }) =>
-        (report.status === "unavailable" &&
-          ["expired", "rejected", "missing"].includes(
-            report.problem?.kind ?? "",
-          )) ||
-        (report.status === "error" && /login store/i.test(report.error ?? "")),
-    )
+    (report.status === "unavailable" &&
+      ["expired", "rejected", "missing"].includes(
+        report.problem?.kind ?? "",
+      )) ||
+    (report.status === "error" && /login store/i.test(report.error ?? ""))
   );
+}
+
+export function usageLoginReportIds(
+  account: Account,
+  reports: z.infer<typeof reportsSchema>,
+) {
+  return matchingReports(account, reports)
+    .filter(isLoginProblem)
+    .map((entry) => entry.id);
 }
 function deniesUsage(report: z.infer<typeof reportsSchema>[number]) {
   return (
@@ -427,6 +436,20 @@ function deniesUsage(report: z.infer<typeof reportsSchema>[number]) {
         "billing_error",
       ].includes(report.report.problem?.kind ?? ""))
   );
+}
+
+export function usageConfirmsNewLogin(
+  account: Account,
+  reports: z.infer<typeof reportsSchema>,
+  since: number,
+  now = Date.now(),
+) {
+  const newest = matchingReports(account, reports)
+    .filter((entry) => fetchedAt(entry) > since && fetchedAt(entry) <= now)
+    .sort((a, b) => fetchedAt(b) - fetchedAt(a) ||
+      Number(deniesUsage(b)) - Number(deniesUsage(a)))[0];
+  return newest?.report.status === "available" && !deniesUsage(newest) &&
+    now - fetchedAt(newest) <= policy.maxAge;
 }
 
 export function mapReports(

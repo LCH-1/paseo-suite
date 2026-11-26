@@ -33,6 +33,7 @@ import {
 } from "./token-vault";
 import { connectPeer } from "./peer-connection";
 import { readClaudeActivity } from "./claude-activity";
+import { atomicWrite } from "../files";
 import type {
   CredentialEnvelope,
   CredentialShareStatus,
@@ -112,7 +113,7 @@ export async function renewalProviders(home: string, api?: PaseoConfigReader): P
 }
 /** Local first: a login with this much time left is never replaced by another host's copy. */
 const usableMarginMs = 10 * 60_000;
-const renewWithinMs = 5 * 60_000;
+const renewWithinMs = 15 * 60_000;
 const renewRetryMs = 10 * 60_000;
 // Gives the relay time to clear duplicated refresh tokens before anything renews one.
 const renewStartDelayMs = 3 * 60_000;
@@ -239,10 +240,10 @@ export function registerCredentialSharing(
     if (!active) throw Error("Aster: 해제된 인증 전달 요청입니다.");
   };
   let operation: Promise<unknown> = Promise.resolve();
-  function serial<T>(run: () => Promise<T>): Promise<T> {
+  function serial<T>(run: () => Promise<T>, requiresRelay = true): Promise<T> {
     const next = operation.then(async () => {
       assertActive();
-      if (!await enabled()) throw Error("Settings Sync: 인증 전달이 비활성화되어 있습니다.");
+      if (requiresRelay && !await enabled()) throw Error("Settings Sync: 인증 전달이 비활성화되어 있습니다.");
       assertActive();
       return run();
     });
@@ -307,23 +308,47 @@ export function registerCredentialSharing(
     await onChanged();
     return true;
   };
+  let publishedRoutingHealth = "";
+  const publishRoutingHealth = async (state: CredentialState) => {
+    const accounts = state.accounts.flatMap((own) => {
+      const expiresAt = own.record?.expiresAt;
+      if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) return [];
+      return own.providerIds.map((id) => ({
+        id,
+        expiresAt,
+        canRefreshLocally: refreshTokenOf(own.record) !== null,
+      }));
+    }).sort((a, b) => a.id.localeCompare(b.id));
+    const raw = JSON.stringify({ version: 1, accounts });
+    if (raw === publishedRoutingHealth) return;
+    await atomicWrite(path.join(home, "settings-sync", "claude-routing-health.json"), raw);
+    publishedRoutingHealth = raw;
+  };
+  const updateRoutingHealth = (state: CredentialState) =>
+    publishRoutingHealth(state).catch(() => {
+      console.warn("[settings-sync] Claude 계정 갱신 상태를 저장하지 못했습니다.");
+    });
   const renew = () =>
     serial(async () => {
       const providers = await renewalProviders(home, renewApi);
       const state = await store.read(providers);
+      await updateRoutingHealth(state);
+      const relayEnabled = await enabled().catch(() => false);
       if (state.declined?.length) await dropFromVault(home, state.declined);
-      for (const record of await readVault(home, () => {})) await recoverRenewal(home, record);
-      for (const record of await readVault(home, () => {})) {
-        const own = state.accounts.find((account) => account.identity === record.identity);
-        // Renewing revokes the previous access token at once, so a newer one never waits.
-        if (renewApi && own && !refreshTokenOf(own.record) && (record.expiresAt ?? 0) > (own.record?.expiresAt ?? 0)) {
-          await store.write(providers, [withoutRefreshToken(record)], patcher(renewApi, providers));
-          await onChanged();
+      if (relayEnabled) {
+        for (const record of await readVault(home, () => {})) await recoverRenewal(home, record);
+        for (const record of await readVault(home, () => {})) {
+          const own = state.accounts.find((account) => account.identity === record.identity);
+          // Renewing revokes the previous access token at once, so a newer one never waits.
+          if (renewApi && own && !refreshTokenOf(own.record) && (record.expiresAt ?? 0) > (own.record?.expiresAt ?? 0)) {
+            await store.write(providers, [withoutRefreshToken(record)], patcher(renewApi, providers));
+            await onChanged();
+          }
         }
       }
       for (const own of state.accounts) {
         if (!refreshTokenOf(own.record)) continue;
-        if (await absorb(own, providers)) continue;
+        if (relayEnabled && await absorb(own, providers)) continue;
         if ((own.record?.expiresAt ?? 0) > Date.now() + renewWithinMs) continue;
         if (Date.now() < (nextRenewal.get(own.directory) ?? 0)) continue;
         nextRenewal.set(own.directory, Date.now() + renewRetryMs);
@@ -334,12 +359,15 @@ export function registerCredentialSharing(
           renewalEnvironment(process.env, root, entry),
         );
         assertActive();
-        const after = (await store.read(providers)).accounts.find((a) => a.directory === own.directory);
+        const nextState = await store.read(providers);
+        const after = nextState.accounts.find((a) => a.directory === own.directory);
         if (failure || (after?.record?.expiresAt ?? 0) <= (own.record?.expiresAt ?? 0))
           console.warn(`[settings-sync] Claude 인증을 갱신하지 못했습니다 (${failure ?? "만료 시각 그대로"}). 10분 뒤 다시 시도합니다.`);
-        await onChanged();
+        await updateRoutingHealth(nextState);
+        if ((after?.record?.expiresAt ?? 0) > (own.record?.expiresAt ?? 0))
+          await onChanged();
       }
-    }).catch((error) => {
+    }, false).catch((error) => {
       if (active)
         console.warn("[settings-sync] Claude 인증 갱신 확인에 실패했습니다.", error instanceof Error ? error.name : "");
     });
@@ -369,7 +397,9 @@ export function registerCredentialSharing(
         };
       return serial(async () => {
         renewApi = paseo as typeof renewApi;
-        lastStatus = share.status(await store.read((await paseo.config.get()).config.providers ?? {}));
+        const state = await store.read((await paseo.config.get()).config.providers ?? {});
+        await updateRoutingHealth(state);
+        lastStatus = share.status(state);
         return {
           ...lastStatus,
           renewing,
@@ -406,7 +436,10 @@ export function registerCredentialSharing(
         if (changed && own && !refreshTokenOf(own.record)) {
           await store
             .write(providers, [withoutRefreshToken(record)], patcher(paseo as NonNullable<typeof renewApi>, providers))
-            .then(() => onChanged())
+            .then(async () => {
+              await updateRoutingHealth(await store.read(providers));
+              await onChanged();
+            })
             .catch((error) => console.warn("[settings-sync] 새 토큰을 프로필에 쓰지 못했습니다. 다음 확인에서 다시 시도합니다.", error instanceof Error ? error.name : ""));
         }
         return { changed };
@@ -436,6 +469,7 @@ export function registerCredentialSharing(
             const state = await store.read(providers);
             if (state.accounts.some((account) => account.identity === input.identity)) {
               await store.write(providers, [withoutRefreshToken(result.record)], patcher(paseo, providers));
+              await updateRoutingHealth(await store.read(providers));
               await onChanged();
             }
           } else {

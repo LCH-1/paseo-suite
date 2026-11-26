@@ -3,6 +3,39 @@ import test, { type TestContext } from "node:test";
 import { contributeMenu as contribute } from "../client/contribute-menu.ts";
 import { parseMenuModules, resolveMenuModules } from "../client/modules.ts";
 import { installMenuPresentation } from "../client/menu.ts";
+import { orderUsageCards } from "../client/usage-order.ts";
+
+test("사용량은 Codex와 Claude 순으로 모으고 갱신 순서나 한도 변화에도 계정 순서를 유지한다", () => {
+  const entry = (sourceId: string, id: string, label?: string) => ({
+    sourceId,
+    id,
+    account: { label },
+    percent: 0,
+  });
+  const first = entry("claude-windows", "claude-windows:1", "account1");
+  const second = entry("claude", "claude:2", "Account2");
+  const tenth = entry("claude-profiles", "claude-profiles:10", "account10");
+  const unnamed = entry("claude", "claude:unknown");
+  const codex = entry("codex", "codex:1", "z");
+  const other = entry("another-provider", "another-provider:1", "a");
+  const reports = Object.freeze([second, other, tenth, codex, unnamed, first]);
+  const expected = [codex, first, second, tenth, unnamed, other];
+  assert.deepEqual(orderUsageCards(reports), expected);
+  assert.deepEqual(
+    orderUsageCards(
+      [...reports].reverse().map((report) => ({ ...report, percent: 99 })),
+    ).map((report) => report.id),
+    expected.map((report) => report.id),
+  );
+  assert.deepEqual(
+    orderUsageCards([entry("claude-windows", "claude-windows:z"), unnamed]).map(
+      (report) => report.id,
+    ),
+    ["claude-windows:z", unnamed.id].sort((left, right) =>
+      left.localeCompare(right),
+    ),
+  );
+});
 
 const source = [
   "__d(function(g,r,i,a,m,e,d){e.useAgentFormState=function(){}},901,[]);",

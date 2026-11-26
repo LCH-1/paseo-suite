@@ -14,6 +14,7 @@ export const accountsRpc = {
           label: z.string(),
           status: z.string(),
           canRelogin: z.boolean(),
+          usageReportIds: z.array(z.string()).optional(),
         }),
       ),
 
