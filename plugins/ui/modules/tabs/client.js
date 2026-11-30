@@ -332,7 +332,7 @@
       && (node.tagName === "BUTTON" || node.getAttribute("role") === "button"
         || node.tagName === "INPUT" || node.tagName === "TEXTAREA" || node.isContentEditable));
   }
-  function onDoubleClick(event) {
+  function pinFromClick(event, sidebarOnly = false) {
     const element = eventElement(event);
     const nodes = ancestors(element);
     const state = sessions.getState().sessions;
@@ -340,11 +340,11 @@
     for (const node of nodes) {
       const id = node.getAttribute("data-testid") || "";
       const draft = virtualTabs.get(id.slice("workspace-tab-".length));
-      if (id.startsWith("workspace-tab-" + draftPrefix) && draft) {
+      if (!sidebarOnly && id.startsWith("workspace-tab-" + draftPrefix) && draft) {
         if (!actionInside(element, node)) pinDraft(draft.draftId);
         return;
       }
-      if (id.startsWith("workspace-tab-agent_")) {
+      if (!sidebarOnly && id.startsWith("workspace-tab-agent_")) {
         if (!selection || actionInside(element, node)) return;
         const agentId = id.slice("workspace-tab-agent_".length);
         const entry = model.entries().find((item) => item.serverId === selection.serverId && item.agentId === agentId);
@@ -361,6 +361,10 @@
         const activityPrefix = "sidebar-activity-session-" + serverId + "-";
         if (!id.startsWith(workspacePrefix) && !id.startsWith(agentPrefix) && !id.startsWith(activityPrefix)) continue;
         if (actionInside(element, node)) return;
+        if (sidebarOnly) {
+          const preview = model.preview();
+          if (preview) model.pin(preview.key);
+        }
         pinIntent = { serverId, expires: Date.now() + 2500,
           ...(id.startsWith(workspacePrefix) ? { workspaceId: id.slice(workspacePrefix.length) }
             : { agentId: id.slice(id.startsWith(activityPrefix) ? activityPrefix.length : agentPrefix.length) }) };
@@ -369,18 +373,10 @@
       }
     }
   }
-  let lastClick = null;
   function onClick(event) {
-    if (event.isTrusted === false || event.button > 0) return;
-    const element = eventElement(event);
-    const row = ancestors(element).find(node => /^(sidebar-activity-session-|sidebar-workspace-row-|agent-row-)/.test(node.getAttribute("data-testid") || ""));
-    if (!row || actionInside(element, row)) { lastClick = null; return; }
-    const id = row.getAttribute("data-testid");
-    const now = Date.now();
-    if (lastClick?.id === id && now - lastClick.time <= 500) {
-      lastClick = null;
-      onDoubleClick(event);
-    } else lastClick = { id, time: now };
+    if (event.isTrusted === false || event.defaultPrevented || event.button > 0
+      || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    pinFromClick(event, true);
   }
   function onDraftInput(event) {
     if (event.isTrusted === false) return;
@@ -520,7 +516,7 @@
     else if (target.draft) activateVirtual(target.draft);
     else source.onNavigateTab(target.tab.tabId);
   }
-  const documentEvents = [["click", onClick], ["dblclick", onDoubleClick], ["input", onDraftInput],
+  const documentEvents = [["click", onClick], ["dblclick", pinFromClick], ["input", onDraftInput],
     ["compositionupdate", onDraftInput], ["compositionend", onDraftInput]];
   if (globalThis.document?.addEventListener) documentEvents.forEach(([name, listener]) => document.addEventListener(name, listener, true));
   function onStorage(event) {

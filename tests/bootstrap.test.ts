@@ -120,3 +120,74 @@ test("offline setup preserves every non-plugin config value, title settings and 
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test("setup recognizes a consolidated UI installed without a Suite state file", async (t) => {
+  const root = await fs.mkdtemp(
+    path.join(os.tmpdir(), "paseo-suite-existing-ui-"),
+  );
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const home = path.join(root, "home");
+  const resourcesPath = path.join(root, "resources");
+  const uiPath = path.join(root, "hotfix", "ui");
+  await Promise.all(
+    [home, path.join(resourcesPath, "suite"), uiPath].map((directory) =>
+      fs.mkdir(directory, { recursive: true }),
+    ),
+  );
+  const lock = {
+    schemaVersion: 1,
+    plugins: ["ui", "aster", "settings-sync"].map((name) => ({
+      name,
+      id: name,
+      files: [],
+    })),
+  };
+  await fs.writeFile(
+    path.join(resourcesPath, "suite", "suite-lock.json"),
+    JSON.stringify({
+      ...lock,
+      treeHash: createHash("sha256").update(JSON.stringify(lock)).digest("hex"),
+    }),
+  );
+  await fs.writeFile(
+    path.join(uiPath, "paseo-plugin.json"),
+    JSON.stringify({ id: "terminal-tabs", name: "Paseo UI" }),
+  );
+  await fs.writeFile(
+    path.join(home, "config.json"),
+    JSON.stringify({
+      pluginsEnabled: true,
+      plugins: {
+        "terminal-tabs": { source: "directory", path: uiPath, enabled: true },
+        aster: {
+          source: "directory",
+          path: path.join(root, "old-aster"),
+          enabled: true,
+        },
+      },
+    }),
+  );
+  await prepare({
+    home,
+    resourcesPath,
+    executable: "unused",
+    isDaemonRunning: async () => false,
+  });
+  const stored = JSON.parse(
+    await fs.readFile(
+      path.join(home, "plugin-settings", "terminal-tabs", "paseo-ui.json"),
+      "utf8",
+    ),
+  );
+  assert.deepEqual(stored.values.modules, {
+    tabs: true,
+    hosts: true,
+    import: true,
+    titles: true,
+    terminal: true,
+  });
+  const updatedConfig = JSON.parse(
+    await fs.readFile(path.join(home, "config.json"), "utf8"),
+  );
+  assert.equal(updatedConfig.plugins["settings-sync"].enabled, true);
+});

@@ -32,15 +32,17 @@ export function planMigration(
     fresh?: boolean;
     nativeUsage?: boolean;
     consolidated?: boolean;
+    consolidatedUi?: boolean;
   } = {},
 ): Migration {
   const previous = config.plugins ?? {};
+  const consolidatedUi = options.consolidated || options.consolidatedUi;
   const enabled = (id: string) =>
     previous[id] ? previous[id].enabled !== false : options.fresh === true;
   const modules = Object.fromEntries(
     Object.entries(uiModules).map(([id, legacy]) => [
       id,
-      options.consolidated ? true : enabled(legacy),
+      consolidatedUi ? true : enabled(legacy),
     ]),
   ) as Migration["ui"]["modules"];
   // An existing Suite already stores module flags separately. Their defaults
@@ -59,7 +61,7 @@ export function planMigration(
   plugins["terminal-tabs"] = {
     source: "directory",
     path: path.join(release, "plugins/ui"),
-    enabled: options.consolidated
+    enabled: consolidatedUi
       ? enabled("terminal-tabs")
       : Object.values(modules).some(Boolean),
   };

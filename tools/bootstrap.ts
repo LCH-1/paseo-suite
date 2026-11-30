@@ -23,6 +23,26 @@ async function optional(file: string) {
     throw error;
   }
 }
+
+async function hasConsolidatedUi(
+  home: string,
+  source: PluginSource | undefined,
+) {
+  if (source?.source !== "directory" || typeof source.path !== "string")
+    return false;
+  const manifest = await optional(
+    path.resolve(home, source.path, "paseo-plugin.json"),
+  );
+  if (manifest === null) return false;
+  try {
+    const value = JSON.parse(manifest);
+    return value?.id === "terminal-tabs" && value?.name === "Paseo UI";
+  } catch (error) {
+    if (error instanceof SyntaxError) return false;
+    throw error;
+  }
+}
+
 async function atomic(file: string, body: string) {
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const temporary = `${file}.${randomUUID()}.tmp`;
@@ -366,6 +386,9 @@ export async function prepare(context: Context) {
     fresh: raw === null,
     nativeUsage: !running,
     consolidated: oldState !== null,
+    consolidatedUi:
+      oldState === null &&
+      (await hasConsolidatedUi(home, config.plugins?.["terminal-tabs"])),
   });
   if (
     running &&

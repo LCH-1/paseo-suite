@@ -2210,26 +2210,34 @@ test("첫 실제 composer 입력과 IME 조합에서만 해당 pane 대화를 �
   );
 });
 
-test("활동 행이 다시 마운트되어도 같은 대화의 빠른 두 클릭은 고정한다", () => {
+test("사이드바 한 번 클릭으로 기존 미리보기와 새 대화를 모두 유지한다", () => {
   const app = harness();
   app.render(app.props("a", [row("a")]));
-  const click = (id) =>
-    app.emit("click", {
-      target: element(
-        {},
-        element({ "data-testid": "sidebar-activity-session-host-" + id }),
-      ),
-    });
-  click("agent-a");
-  app.advanceTime(150);
-  click("agent-b");
+  const sidebar = element({ "data-testid": "sidebar-workspace-row-host:b" });
+  app.emit("click", { target: element({}, sidebar), isTrusted: true });
+  assert.deepEqual(
+    app.model.entries().map(({ agentId, pinned }) => [agentId, pinned]),
+    [["agent-a", true]],
+  );
+  app.render(app.props("b", [row("b")]));
+  app.setLayout("b", row("b").tab);
+  assert.deepEqual(
+    app.model.entries().map(({ agentId, pinned }) => [agentId, pinned]),
+    [["agent-a", true], ["agent-b", true]],
+  );
+});
+
+test("사이드바 메뉴와 다중 선택은 미리보기 고정에 영향을 주지 않는다", () => {
+  const app = harness();
+  app.render(app.props("a", [row("a")]));
+  const sidebar = element({ "data-testid": "sidebar-activity-session-host-agent-b" });
+  app.emit("click", { target: element({}, sidebar, "BUTTON"), isTrusted: true });
+  app.emit("click", { target: element({}, sidebar), isTrusted: true, ctrlKey: true });
   assert.equal(app.model.preview().agentId, "agent-a");
-  app.advanceTime(600);
-  click("agent-a");
-  assert.equal(app.model.preview().agentId, "agent-a");
-  app.advanceTime(150);
-  click("agent-a");
-  assert.equal(app.model.preview(), null);
+  app.render(app.props("b", [row("b")]));
+  app.setLayout("b", row("b").tab);
+  assert.equal(app.model.preview().agentId, "agent-b");
+  assert.equal(app.model.entries().length, 1);
 });
 
 test("pane 래퍼 없는 집중 화면에서도 첫 채팅 입력은 현재 대화를 고정한다", () => {
