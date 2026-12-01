@@ -1086,6 +1086,9 @@ function harness(
   const context = {
     console: { info() {}, warn() {} },
     localStorage: initial.storage ?? storage(),
+    paseoDesktop: initial.projectWindow
+      ? { projectWindow: initial.projectWindow }
+      : undefined,
     structuredClone,
     Date: { now: () => now },
     location: { pathname: "/h/host/workspace/a" },
@@ -2238,6 +2241,34 @@ test("사이드바 메뉴와 다중 선택은 미리보기 고정에 영향을 �
   app.setLayout("b", row("b").tab);
   assert.equal(app.model.preview().agentId, "agent-b");
   assert.equal(app.model.entries().length, 1);
+});
+
+test("프로젝트 창은 두 사이드바 대화를 유지하고 범위 밖 대화는 열지 않는다", () => {
+  const app = harness(undefined, false, false, false, {
+    projectWindow: {
+      serverId: "host",
+      projectId: "project",
+      windowId: "project-window",
+    },
+  });
+  app.session.workspaces.set("a", { projectId: "project" });
+  app.session.workspaces.set("b", { projectId: "project" });
+  app.session.workspaces.set("c", { projectId: "other" });
+
+  app.render(app.props("a", [row("a")]));
+  const sidebar = element({ "data-testid": "sidebar-workspace-row-host:b" });
+  app.emit("click", { target: element({}, sidebar), isTrusted: true });
+  app.render(app.props("b", [row("b")]));
+  app.setLayout("b", row("b").tab);
+  app.render(app.props("c", [row("c")]));
+
+  assert.deepEqual(
+    app.model.entries().map(({ agentId, pinned }) => [agentId, pinned]),
+    [
+      ["agent-a", true],
+      ["agent-b", true],
+    ],
+  );
 });
 
 test("pane 래퍼 없는 집중 화면에서도 첫 채팅 입력은 현재 대화를 고정한다", () => {
