@@ -3,7 +3,8 @@ const path = require("node:path");
 const { createHash } = require("node:crypto");
 const mapsPath = path.join(__dirname, "module-maps.json");
 const maps = JSON.parse(fs.readFileSync(mapsPath, "utf8"));
-const roots = process.argv?.includes("--existing-maps") ? []
+const checkDist = process.argv?.find((arg) => arg.startsWith("--check-dist="))?.slice("--check-dist=".length);
+const roots = checkDist ? [checkDist] : process.argv?.includes("--existing-maps") ? []
   : [process.env.PASEO_APP_DIST || "C:/Program Files/Paseo/resources/app-dist", process.env.PASEO_TITLE_SYNC_LEGACY_APP_DIST, process.env.PASEO_TITLE_SYNC_APP_DIST].filter(Boolean);
 for (const root of roots) {
   const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
@@ -62,6 +63,15 @@ for (const root of roots) {
   }
   if (hasNewWorkspaceTabs) maps[variant].newWorkspaceTabs = moduleId("newWorkspaceTabsBridge");
   if (["sessionHistory", "historyTab", "historyInteractions", "tabTrailingMenu", "tabGroups", "trailingOverflow", "noDesktopHeader", "terminalDirectoryMenu", "sidebarActivity"].includes(variant)) maps[variant].tabPresence = moduleId("agentTabPresenceBridge");
+  if (checkDist) {
+    const client = fs.readFileSync(path.join(__dirname, "index.client.js"), "utf8");
+    if (!client.includes(JSON.stringify(maps[variant]))) {
+      throw new Error("The Suite UI plugin does not support the tab modules in " + bundleRef[1]
+        + ". Generate its map with PASEO_APP_DIST pointing at this export and build the UI plugin.");
+    }
+    console.log("Suite UI tab modules match " + bundleRef[1]);
+    continue;
+  }
   // A rebuild without a new marker keeps the running app's map; the new build gets its own key.
   if (previousVariantMap && JSON.stringify(previousVariantMap) !== JSON.stringify(maps[variant])) {
     const bundleKey = variant + "@" + bundleRef[1].match(/index-([a-f0-9]+)\.js/)[1].slice(0, 12);
@@ -159,6 +169,8 @@ export default function contribute(client) {
   return retain(lease);
 }
 `;
-fs.writeFileSync(path.join(__dirname, "index.client.js"), plugin);
-fs.writeFileSync(mapsPath, JSON.stringify(maps, null, 2) + "\n");
-console.log("Built plugin with both Paseo module maps:", JSON.stringify(maps));
+if (!checkDist) {
+  fs.writeFileSync(path.join(__dirname, "index.client.js"), plugin);
+  fs.writeFileSync(mapsPath, JSON.stringify(maps, null, 2) + "\n");
+  console.log("Built plugin with both Paseo module maps:", JSON.stringify(maps));
+}

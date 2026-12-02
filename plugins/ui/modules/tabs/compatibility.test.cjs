@@ -394,7 +394,8 @@ test("rebuild with changed module ids keeps the running app map and adds a bundl
     [path.join(appRoot, bundleRef), lines.join("\n")],
   ]);
   const writes = new Map();
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "build-plugin.cjs"), "utf8"), {
+  const buildSource = fs.readFileSync(path.join(__dirname, "build-plugin.cjs"), "utf8");
+  const sandbox = {
     __dirname,
     process: { env: { PASEO_APP_DIST: appRoot } },
     console: { log() {} },
@@ -407,10 +408,23 @@ test("rebuild with changed module ids keeps the running app map and adds a bundl
         writeFileSync(file, value) { writes.set(file, value); },
       };
     },
-  });
+  };
+  vm.runInNewContext(buildSource, sandbox);
   const builtMaps = JSON.parse(writes.get(mapsPath));
   assert.deepEqual(builtMaps.sidebarActivity, running);
   assert.deepEqual(builtMaps["sidebarActivity@a1b2c3d4"], ids);
+  const entry = path.join(__dirname, "index.client.js");
+  const check = () => vm.runInNewContext(buildSource, {
+    ...sandbox, process: { argv: ["node", "build-plugin.cjs", "--check-dist=" + appRoot] },
+    require(name) {
+      const dependency = sandbox.require(name);
+      if (name !== "node:fs") return dependency;
+      return { ...dependency, writeFileSync() { assert.fail("A preflight must not update the map or entry"); } };
+    },
+  });
+  assert.throws(check, /does not support the tab modules/);
+  files.set(entry, writes.get(entry));
+  assert.doesNotThrow(check);
   const contribution = executableContribution(writes.get(path.join(__dirname, "index.client.js")));
   const app = harness(ids, undefined, false, contribution);
   const cleanup = app.context.contribute({ addAgentTabTitleResolver() {} });

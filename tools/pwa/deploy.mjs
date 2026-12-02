@@ -73,6 +73,10 @@ if (phase === "preview") {
     }
   }
   await checkExport();
+  run(process.execPath, [
+    path.join(here, "../../plugins/ui/modules/tabs/build-plugin.cjs"),
+    `--check-dist=${dist}`,
+  ]);
   const local = await mkdtemp(path.join(tmpdir(), "paseo-pwa-"));
   let stage = "";
   try {
