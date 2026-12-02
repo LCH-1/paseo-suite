@@ -114,6 +114,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         super().end_headers()
 
+    def do_GET(self):
+        self.reject(405)
+
+    do_HEAD = do_GET
+    do_OPTIONS = do_GET
+
     def do_POST(self):
         origin, devices, response = self.server.config
         required = {
@@ -147,6 +153,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def reject(self, status):
         self.send_response(status)
+        if status == 405:
+            self.send_header("Allow", "POST")
         self.send_header("Content-Length", "0")
         self.end_headers()
 

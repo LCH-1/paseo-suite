@@ -56,6 +56,18 @@ class ProvisionTests(unittest.TestCase):
         self.assertEqual(lookups, 1)
         self.assertEqual(log.strip(), "Managed hosts served")
 
+    def test_read_and_preflight_methods_return_method_not_allowed_without_data(self):
+        for method in ["GET", "HEAD", "OPTIONS"]:
+            with self.subTest(method=method):
+                result, lookups, log = self.response(method=method, body=b"")
+                headers, body = result.split(b"\r\n\r\n", 1)
+                self.assertIn(b" 405 ", headers.splitlines()[0])
+                self.assertIn(b"Allow: POST", headers.splitlines())
+                self.assertIn(b"Cache-Control: private, no-store", headers.splitlines())
+                self.assertEqual(body, b"")
+                self.assertEqual(lookups, 0)
+                self.assertEqual(log, "")
+
     def test_checks_origin_role_marker_and_body_before_lookup(self):
         for change in [
             {"overrides": {"Origin": "https://elsewhere.invalid"}},
@@ -64,7 +76,7 @@ class ProvisionTests(unittest.TestCase):
             {"overrides": {"X-Paseo-Managed": None}}, {"overrides": {"X-Forwarded-Proto": "http"}},
             {"overrides": {"Tailscale-Funnel-Request": "?1"}}, {"path": "/other"},
             {"overrides": {"Transfer-Encoding": "chunked"}}, {"overrides": {"Content-Type": "text/plain"}},
-            {"method": "GET"}, {"body": b"null"}, {"body": b"[]"},
+            {"body": b"null"}, {"body": b"[]"},
         ]:
             with self.subTest(change=change):
                 result, lookups, log = self.response(**change)
