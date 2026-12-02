@@ -48,7 +48,7 @@ export default function contribute(client) {
   }
   if (!modules) throw new Error("Global Workspace Tabs: unsupported Paseo module exports");
   const leaseKey = "__PASEO_GLOBAL_TABS_LEASE__";
-  const revision = "7d719dd824de5710453eedf551cf5b4935b192e3c26df71017f294f6799493cc";
+  const revision = "80631a0d37569e627878b98bb0d3090142d2a8483041a16d182aad3a0c01a9b3";
   let lease = globalThis[leaseKey];
   function retain(current) {
     const owner = Symbol();
@@ -492,6 +492,7 @@ export default function contribute(client) {
     if (saved && (saved.schemaVersion !== 2 || prunedArchived)) persist();
     return {
       entries: () => entries,
+      acceptsWorkspace: accepts,
       isArchived: (serverId, agentId) => archiveState({ serverId, agentId }),
       tabPresence(serverId, agentId) {
         const key = agentKey(serverId, agentId);
@@ -1129,20 +1130,28 @@ export default function contribute(client) {
       });
     }
     model.close = closeWithHistory;
+    function acceptsWorkspaceKey(key) {
+      const boundary = key.lastIndexOf(":");
+      return model.acceptsWorkspace(key.slice(0, boundary), key.slice(boundary + 1));
+    }
     function restore() {
       if (stopped) return false;
       while (!stopped) {
         const route = pathname().match(/^\/h\/([^/]+)\/workspace\/([^/]+)/);
         let workspaceKey = route ? decodeURIComponent(route[1]) + ":" + decodeURIComponent(route[2]) : null;
         const histories = layouts.getState().closedTabsByWorkspace;
-        let selected = workspaceKey ? histories[workspaceKey]?.at(-1) : null;
+        const routeEntry = workspaceKey ? histories[workspaceKey]?.at(-1) : null;
+        let selected = routeEntry?.origin === origin && !acceptsWorkspaceKey(workspaceKey) ? null : routeEntry;
         for (const [key, entries] of Object.entries(histories)) {
           const candidate = entries.at(-1);
-          if (candidate?.origin === origin && (!selected || (candidate.sequence ?? 0) > (selected.sequence ?? 0))) {
+          if (candidate?.origin === origin && (!selected || (candidate.sequence ?? 0) > (selected.sequence ?? 0)) && acceptsWorkspaceKey(key)) {
             workspaceKey = key; selected = candidate;
           }
         }
-        if (!workspaceKey || selected?.origin !== origin || selected.tab.target.kind !== "agent") return false;
+        // The pane fallback pops the current workspace's record unconditionally.
+        // Keep ours available until a reconnect restores the project catalog.
+        if (!selected) return routeEntry?.origin === origin;
+        if (!workspaceKey || selected.origin !== origin || selected.tab.target.kind !== "agent") return false;
         const boundary = workspaceKey.lastIndexOf(":");
         const serverId = workspaceKey.slice(0, boundary), workspaceId = workspaceKey.slice(boundary + 1);
         if (model.retainAt(serverId, workspaceId, selected.tab, selected.position) === null) {

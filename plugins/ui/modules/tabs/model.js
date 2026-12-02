@@ -426,6 +426,7 @@
     if (saved && (saved.schemaVersion !== 2 || prunedArchived)) persist();
     return {
       entries: () => entries,
+      acceptsWorkspace: accepts,
       isArchived: (serverId, agentId) => archiveState({ serverId, agentId }),
       tabPresence(serverId, agentId) {
         const key = agentKey(serverId, agentId);

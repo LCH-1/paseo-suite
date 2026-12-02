@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { install } = require("./history.js");
 
-function fixture() {
+function fixture(modelOverride) {
   let entries = [
     { key: "first", serverId: "host", workspaceId: "a", agentId: "one", tabId: "tab-one" },
     { key: "second", serverId: "host", workspaceId: "b", agentId: "two", tabId: "tab-two" },
@@ -15,8 +15,9 @@ function fixture() {
     },
     takeLastClosedTab(key) { return state.closedTabsByWorkspace[key]?.pop() ?? null; },
   };
-  const model = {
+  const model = modelOverride ?? {
     entries: () => entries,
+    acceptsWorkspace: () => true,
     close: (key) => { entries = entries.filter((entry) => entry.key !== key); },
     retainAt(serverId, workspaceId, tab, index) { calls.push(["retain", serverId, workspaceId, tab.target.agentId, index]); },
   };
@@ -36,6 +37,36 @@ test("global tab restore retains its original index and workspace outside the cu
   assert.deepEqual(f.calls[1], ["reopen", "host:b"]);
   assert.deepEqual(f.calls[2][1].target, { kind: "agent", agentId: "two" });
   assert.equal(f.history.restore(), false);
+});
+
+test("a project window keeps closed tabs while its workspace catalog reconnects", () => {
+  const { createModel } = require("./model.js");
+  const sessions = { host: { workspaces: new Map([["a", { projectId: "project" }]]) } };
+  const storage = new Map();
+  const model = createModel({ getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
+    () => sessions, { windowId: "window", projectId: "project", serverId: "host" });
+  const f = fixture(model);
+  const entry = model.retainAt("host", "a", { tabId: "tab-one", target: { kind: "agent", agentId: "one" } });
+  model.close(entry.key);
+  sessions.host.workspaces.clear();
+  // Consume the shortcut so the ordinary pane handler cannot pop this entry.
+  assert.equal(f.history.restore(), true);
+  assert.equal(f.state.closedTabsByWorkspace["host:a"].length, 1);
+  assert.deepEqual(f.calls, []);
+  sessions.host.workspaces.set("a", { projectId: "project" });
+  assert.equal(f.history.restore(), true);
+  assert.equal(model.entries()[0].agentId, "one");
+  assert.equal(f.state.closedTabsByWorkspace["host:a"].length, 0);
+});
+
+test("restoring an available project tab leaves newer history from a different project intact", () => {
+  const f = fixture();
+  f.model.close("first");
+  f.model.close("second");
+  f.model.acceptsWorkspace = (_serverId, workspaceId) => workspaceId === "a";
+  assert.equal(f.history.restore(), true);
+  assert.deepEqual(f.calls[1], ["reopen", "host:a"]);
+  assert.equal(f.state.closedTabsByWorkspace["host:b"].length, 1);
 });
 
 test("보관된 대화의 닫은 탭 복원은 레이아웃 재열기와 화면 이동을 실행하지 않는다",()=>{
