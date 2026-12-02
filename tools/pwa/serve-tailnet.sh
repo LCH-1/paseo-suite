@@ -29,13 +29,21 @@ dns_name=$(tailscale status --json | jq -er '.Self.DNSName | rtrimstr(".")')
 authority="$dns_name:$tls_port"
 backend="http://127.0.0.1:$local_port"
 serve_state=$(tailscale serve status --json)
-jq -e --arg p "$tls_port" --arg h "$authority" --arg b "$backend" '
+jq -e --arg p "$tls_port" --arg h "$authority" --arg b "$backend" \
+  --arg managed "unix:/run/paseo-suite-managed-$slot.sock" '
   (.AllowFunnel[$h] != true) and
   ((.TCP[$p] == null and .Web[$h] == null) or
-  (.TCP[$p].HTTPS == true and .Web[$h].Handlers == {"/": {"Proxy": $b}}))
+  (.TCP[$p].HTTPS == true and
+    (.Web[$h].Handlers as $routes |
+      $routes == {"/": {"Proxy": $b}} or
+      $routes == {"/": {"Proxy": $b}, "/_paseo/managed-hosts": {"Proxy": $managed}})))
 ' <<<"$serve_state" >/dev/null || { echo "Tailscale port already assigned" >&2; exit 1; }
 container="paseo-suite-pwa-$slot"
 if [[ $action == close-preview ]]; then
+  if jq -e --arg h "$authority" '.Web[$h].Handlers["/_paseo/managed-hosts"] != null' <<<"$serve_state" >/dev/null; then
+    echo "Remove the private managed preview endpoint before closing preview." >&2
+    exit 1
+  fi
   test "$(readlink "$site/live/current")" = "../releases/$release"
   test "$(readlink "$site/preview/current")" = "../releases/$release"
   test "$(docker inspect -f '{{index .Config.Labels "paseo-suite.pwa.slot"}}' "$container")" = preview
