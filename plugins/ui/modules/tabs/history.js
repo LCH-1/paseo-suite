@@ -26,38 +26,60 @@
       });
     }
     model.close = closeWithHistory;
-    function acceptsWorkspaceKey(key) {
+    function candidateFor(key, entry) {
+      if (entry?.origin !== origin || entry.tab.target.kind !== "agent") return null;
       const boundary = key.lastIndexOf(":");
-      return model.acceptsWorkspace(key.slice(0, boundary), key.slice(boundary + 1));
+      const serverId = key.slice(0, boundary), previous = key.slice(boundary + 1);
+      const workspaceId = model.historyWorkspace
+        ? model.historyWorkspace(serverId, previous, entry.tab.target.agentId)
+        : previous;
+      if (!workspaceId) return null;
+      const moved = previous !== workspaceId;
+      const accepted = model.acceptsWorkspace(serverId, workspaceId);
+      if (!accepted && (!moved || !model.acceptsWorkspace(serverId, previous) ||
+          model.acceptsWorkspace(serverId, workspaceId, true))) return null;
+      return { key, entry, serverId, workspaceId, moved, accepted };
+    }
+    function takeSelected(key, entry) {
+      const state = layouts.getState();
+      if (typeof state.takeLastClosedTab !== "function" || state.closedTabsByWorkspace[key]?.at(-1) !== entry) return false;
+      state.takeLastClosedTab(key);
+      return true;
+    }
+    function reopenMoved(workspaceKey, tab) {
+      const state = layouts.getState();
+      const tabId = state.openTab?.({ workspaceKey, target: tab.target, intent: "reveal", pin: true,
+        placement: { mode: "focused" } });
+      if (tabId && tab.state !== undefined) state.setTabState?.(workspaceKey, tabId, tab.state);
     }
     function restore() {
       if (stopped) return false;
       while (!stopped) {
         const route = pathname().match(/^\/h\/([^/]+)\/workspace\/([^/]+)/);
-        let workspaceKey = route ? decodeURIComponent(route[1]) + ":" + decodeURIComponent(route[2]) : null;
+        const routeKey = route ? decodeURIComponent(route[1]) + ":" + decodeURIComponent(route[2]) : null;
         const histories = layouts.getState().closedTabsByWorkspace;
-        const routeEntry = workspaceKey ? histories[workspaceKey]?.at(-1) : null;
-        let selected = routeEntry?.origin === origin && !acceptsWorkspaceKey(workspaceKey) ? null : routeEntry;
+        const routeEntry = routeKey ? histories[routeKey]?.at(-1) : null;
+        let selected = routeEntry?.origin === origin ? candidateFor(routeKey, routeEntry)
+          : routeEntry ? { entry: routeEntry } : null;
         for (const [key, entries] of Object.entries(histories)) {
           const candidate = entries.at(-1);
-          if (candidate?.origin === origin && (!selected || (candidate.sequence ?? 0) > (selected.sequence ?? 0)) && acceptsWorkspaceKey(key)) {
-            workspaceKey = key; selected = candidate;
-          }
+          if (key === routeKey || !candidate || (selected && (candidate.sequence ?? 0) <= (selected.entry.sequence ?? 0))) continue;
+          selected = candidateFor(key, candidate) ?? selected;
         }
         // The pane fallback pops the current workspace's record unconditionally.
         // Keep ours available until a reconnect restores the project catalog.
         if (!selected) return routeEntry?.origin === origin;
-        if (!workspaceKey || selected.origin !== origin || selected.tab.target.kind !== "agent") return false;
-        const boundary = workspaceKey.lastIndexOf(":");
-        const serverId = workspaceKey.slice(0, boundary), workspaceId = workspaceKey.slice(boundary + 1);
-        if (model.retainAt(serverId, workspaceId, selected.tab, selected.position) === null) {
-          const state = layouts.getState();
-          if (typeof state.takeLastClosedTab !== "function" || state.closedTabsByWorkspace[workspaceKey]?.at(-1) !== selected) return false;
-          state.takeLastClosedTab(workspaceKey);
+        const { key, entry, serverId, workspaceId, moved, accepted } = selected;
+        if (entry.origin !== origin) return false;
+        if (moved && !takeSelected(key, entry)) return false;
+        if (!accepted) continue;
+        if (model.retainAt(serverId, workspaceId, entry.tab, entry.position) === null) {
+          if (!moved && !takeSelected(key, entry)) return false;
           continue;
         }
-        reopen({ workspaceKey, createTerminal: terminal });
-        navigate({ serverId, workspaceId, target: selected.tab.target, placement: { mode: "focused" } });
+        if (moved) reopenMoved(serverId + ":" + workspaceId, entry.tab);
+        else reopen({ workspaceKey: key, createTerminal: terminal });
+        navigate({ serverId, workspaceId, target: entry.tab.target, placement: { mode: "focused" } });
         return true;
       }
       return false;

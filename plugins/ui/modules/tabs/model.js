@@ -116,6 +116,70 @@
       const version = value == null ? NaN : Number(new Date(value));
       return Number.isFinite(version) ? version : null;
     }
+    function hasPlacement(snapshot, agentId) {
+      return (
+        !!snapshot &&
+        (!snapshot.id || snapshot.id === agentId) &&
+        typeof snapshot.workspaceId === "string" &&
+        snapshot.workspaceId.length > 0
+      );
+    }
+    function passesSharedPlacement(guard, workspaceId, version) {
+      if (!guard || workspaceId === guard.workspaceId) return true;
+      if (guard.observedAt !== null)
+        return version !== null && version > guard.observedAt;
+      return !guard.blocked.some(
+        (blocked) =>
+          blocked.workspaceId === workspaceId &&
+          (version === null ||
+            (blocked.observedAt !== null && version <= blocked.observedAt)),
+      );
+    }
+    // An archived provider session can be reimported with the same agent ID in another workspace.
+    // A tied disagreement has no authoritative destination yet; keep its history for the next retry.
+    function historyWorkspace(serverId, recordedWorkspaceId, agentId) {
+      const key = agentKey(serverId, agentId);
+      const saved = read(SHARED_PREFIX + "placement:" + key);
+      let latest = -Infinity;
+      let owner = recordedWorkspaceId;
+      function consider(workspaceId, version) {
+        if (!workspaceId || !Number.isFinite(version) || version < latest)
+          return;
+        if (version > latest) owner = workspaceId;
+        else if (workspaceId !== owner) owner = null;
+        latest = version;
+      }
+      consider(saved?.workspaceId, saved?.observedAt);
+      consider(ownership.get(key), ownershipVersions.get(key));
+      const watermark = observedVersions.get(key);
+      const guard = sharedOwnership.get(key);
+      const snapshots = snapshotsFor({ serverId, agentId }).filter((snapshot) =>
+        hasPlacement(snapshot, agentId),
+      );
+      for (const snapshot of snapshots) {
+        const version = snapshotVersion(snapshot);
+        if (
+          version === null ||
+          (watermark !== undefined && version < watermark)
+        )
+          continue;
+        // A known tie must not cause deletion even when the shared guard prefers one of its owners.
+        if (
+          version === latest ||
+          passesSharedPlacement(guard, snapshot.workspaceId, version)
+        )
+          consider(snapshot.workspaceId, version);
+      }
+      if (watermark !== undefined && latest < watermark) return null;
+      if (
+        latest === -Infinity &&
+        snapshots.some(
+          (snapshot) => snapshot.workspaceId !== recordedWorkspaceId,
+        )
+      )
+        return null;
+      return owner;
+    }
     const closedAt = new Map(
       Array.isArray(saved?.closedAt)
         ? saved.closedAt.filter(
@@ -427,6 +491,7 @@
     return {
       entries: () => entries,
       acceptsWorkspace: accepts,
+      historyWorkspace,
       isArchived: (serverId, agentId) => archiveState({ serverId, agentId }),
       tabPresence(serverId, agentId) {
         const key = agentKey(serverId, agentId);
@@ -581,13 +646,7 @@
           const guard = sharedOwnership.get(identity);
           const watermark = observedVersions.get(identity);
           const usable = candidates.filter((item) => {
-            if (
-              !item ||
-              (item.id && item.id !== entry.agentId) ||
-              typeof item.workspaceId !== "string" ||
-              !item.workspaceId.length
-            )
-              return false;
+            if (!hasPlacement(item, entry.agentId)) return false;
             const version = snapshotVersion(item);
             if (
               watermark !== undefined &&
@@ -597,16 +656,7 @@
                   item.workspaceId !== entry.workspaceId))
             )
               return false;
-            if (!guard || item.workspaceId === guard.workspaceId) return true;
-            if (guard.observedAt !== null)
-              return version !== null && version > guard.observedAt;
-            return !guard.blocked.some(
-              (blocked) =>
-                blocked.workspaceId === item.workspaceId &&
-                (version === null ||
-                  (blocked.observedAt !== null &&
-                    version <= blocked.observedAt)),
-            );
+            return passesSharedPlacement(guard, item.workspaceId, version);
           });
           const agent = usable.reduce(
             (latest, item) =>

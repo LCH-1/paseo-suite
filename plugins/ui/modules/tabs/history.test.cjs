@@ -69,6 +69,75 @@ test("restoring an available project tab leaves newer history from a different p
   assert.equal(f.state.closedTabsByWorkspace["host:b"].length, 1);
 });
 
+function movedTabFixture({ foreign = false, scope = true } = {}) {
+  const { createModel } = require("./model.js");
+  const storage = new Map();
+  const session = {
+    workspaces: new Map([["a", { projectId: "A" }], ["b", { projectId: foreign ? "B" : "A" }]]),
+    agents: new Map(),
+    agentDetails: new Map(),
+  };
+  const model = createModel(
+    { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
+    () => ({ host: session }),
+    scope ? { windowId: "window", serverId: "host", projectId: "A" } : null,
+  );
+  const f = fixture(model);
+  f.state.openTab = opts => { f.calls.push(["native", opts]); return "new-tab"; };
+  f.state.setTabState = (...args) => f.calls.push(["tabState", ...args]);
+  for (const id of ["stay", "move"]) {
+    session.agents.set(id, { id, workspaceId: "a", updatedAt: 10, archivedAt: null });
+    const entry = model.retainAt("host", "a", { tabId: id, target: { kind: "agent", agentId: id } });
+    model.close(entry.key);
+  }
+  return { ...f, session };
+}
+
+test("a reimported agent opens in its current workspace and leaves the destination's history intact", () => {
+  for (const opts of [{}, { foreign: true, scope: false }]) {
+    const f = movedTabFixture(opts);
+    const history = f.state.closedTabsByWorkspace;
+    history["host:a"].at(-1).tab.state = { draft: "saved" };
+    history["host:b"] = [{ sequence: 0, tab: { target: { kind: "file", path: "keep.txt" } } }];
+    f.session.agents.set("move", { id: "move", workspaceId: "a", updatedAt: 11, archivedAt: 11 });
+    f.model.reconcile({ host: f.session });
+    assert.equal(f.model.isArchived("host", "move"), true);
+    f.session.agents.set("move", { id: "move", workspaceId: "b", updatedAt: 12, archivedAt: null });
+    assert.equal(f.history.restore(), true);
+    assert.deepEqual(f.model.entries().map(e => [e.workspaceId, e.agentId]), [["b", "move"]]);
+    assert.deepEqual(f.calls.map(call => call[0]), ["native", "tabState", "navigate"]);
+    assert.equal(f.calls[0][1].workspaceKey, "host:b");
+    assert.deepEqual(f.calls[1], ["tabState", "host:b", "new-tab", { draft: "saved" }]);
+    assert.equal(f.calls[2][1].workspaceId, "b");
+    assert.equal(history["host:b"][0].tab.target.path, "keep.txt");
+    assert.deepEqual(history["host:a"].map(e => e.tab.target.agentId), ["stay"]);
+  }
+});
+
+test("a project skips a definitively moved tab but preserves it while the destination is unresolved", () => {
+  const f = movedTabFixture({ foreign: true });
+  f.session.agents.set("move", { id: "move", workspaceId: "b", updatedAt: 11, archivedAt: null });
+  f.session.workspaces.delete("b");
+  assert.equal(f.history.restore(), true);
+  assert.equal(f.state.closedTabsByWorkspace["host:a"].length, 2);
+  assert.deepEqual(f.calls, []);
+  f.session.workspaces.set("b", { projectId: "B" });
+  assert.equal(f.history.restore(), true);
+  assert.deepEqual(f.model.entries().map(e => [e.workspaceId, e.agentId]), [["a", "stay"]]);
+  assert.deepEqual(f.calls.map(call => call[0]), ["reopen", "navigate"]);
+});
+
+test("tied contradictory placement waits and older foreign metadata cannot redirect a closed tab", () => {
+  const f = movedTabFixture({ foreign: true });
+  f.session.agentDetails.set("move", { id: "move", workspaceId: "b", updatedAt: 10 });
+  assert.equal(f.history.restore(), true);
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.state.closedTabsByWorkspace["host:a"].length, 2);
+  f.session.agentDetails.set("move", { id: "move", workspaceId: "b", updatedAt: 9 });
+  assert.equal(f.history.restore(), true);
+  assert.deepEqual(f.model.entries().map(e => [e.workspaceId, e.agentId]), [["a", "move"]]);
+});
+
 test("보관된 대화의 닫은 탭 복원은 레이아웃 재열기와 화면 이동을 실행하지 않는다",()=>{
   const f=fixture();
   f.model.close("second");
