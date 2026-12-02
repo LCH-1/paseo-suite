@@ -76,7 +76,7 @@ Release 페이지에 있는 버전만 되돌릴 수 있습니다(1.0.6·1.0.7은
 
 ## Android에서 Tailscale 전용 PWA 사용
 
-휴대폰에서 Tailscale을 연결하고 Suite의 비공개 HTTPS 주소를 Chrome으로 엽니다. Chrome 메뉴에서 **앱 설치** 또는 **홈 화면에 추가**를 선택합니다. 첫 실행 시 **호스트 추가 → 페어링 링크 붙여넣기**에서 기존 호스트를 연결합니다. 스토어 앱과 PWA는 호스트 등록 및 초안 저장 공간이 별개입니다.
+휴대폰에서 Tailscale을 연결하고 Suite의 비공개 HTTPS 주소를 Chrome으로 엽니다. 아래 자동 등록을 설정한 휴대폰은 첫 실행부터 관리 호스트 목록을 받습니다. 다른 기기에서는 **호스트 추가 → 페어링 링크 붙여넣기**로 직접 연결할 수 있습니다. Chrome 메뉴의 **앱 설치** 또는 **홈 화면에 추가**로 아이콘을 만들 수 있습니다. 스토어 앱과 PWA는 초안을 각자 저장합니다.
 
 Core에서 `npm run build:pwa --workspace=@getpaseo/app`을 실행한 뒤 Suite에서 아래 두 단계로 발행합니다. NAS에는 Docker와 nginx 이미지, Tailscale Serve용 HTTPS, SSH 배포 계정의 Docker 및 Serve 권한이 필요합니다. 셸 스크립트는 Linux와 IPv4 DNS 리졸버를 사용합니다.
 
@@ -88,6 +88,24 @@ node tools/pwa/deploy.mjs close-preview nas <같은-릴리즈-ID>
 ```
 
 검증 주소는 tailnet의 8445 포트, 홈 화면에 설치할 주소는 8444 포트입니다. 운영 전환은 검증한 웹 파일을 그대로 선택하며, 다음 실행이나 새로고침 때 적용됩니다. 이미 열린 대화 화면은 유지됩니다. 기본 Paseo 릴레이 연결은 이 주소의 WebSocket을 경유하고 종단간 암호화를 유지합니다. 전용 빌드의 네트워크 정책은 외부 릴레이 직접 연결을 차단합니다. 푸시 알림은 현재 웹 구현에서 지원하지 않습니다.
+
+### 지정 기기의 호스트 자동 등록
+
+Linux NAS의 Settings Sync가 관리하는 호스트를 기기별로 등록할 수 있습니다. NAS에서 아래 명령을 실행합니다. `--device`에는 허용할 휴대폰의 Tailscale 노드 ID를, `--host`에는 등록할 각 Paseo 서버 ID와 표시 이름을 넣습니다. 테스트 포트가 열린 뒤 `preview`에서 먼저 검증하고, 운영 웹을 전환할 때 `live`에는 실제 휴대폰 ID를 지정합니다.
+
+```sh
+slot=preview
+config_dir=$(mktemp -d "${XDG_RUNTIME_DIR:?}/paseo-pwa.XXXXXXXX")
+python3 tools/pwa/prepare-managed.py "$slot" --device "$DEVICE_ID" \
+  --host "$SERVER_ID=$DISPLAY_NAME" --output "$config_dir/hosts.json"
+sudo bash tools/pwa/install-managed.sh apply "$slot" "$config_dir/hosts.json"
+rm -f -- "$config_dir/hosts.json"
+rmdir "$config_dir"
+```
+
+연결 정보는 설치 시점의 소유자 전용 레지스트리에서 읽습니다. 호스트 구성이나 휴대폰이 바뀌면 새 구성으로 같은 절차를 실행합니다. 기본 TLS 릴레이를 쓰는 호스트를 지원합니다. 등록 요청은 같은 HTTPS 주소에서 받고, Tailscale이 확인한 요청 기기의 노드 ID와 소유 계정이 일치할 때만 응답합니다. 페어링 정보는 웹 빌드나 정적 파일에 포함하지 않습니다.
+
+직전 구성은 `sudo bash tools/pwa/install-managed.sh rollback live`로 복구합니다. 검증 후에는 웹의 `close-preview` 전에 `sudo bash tools/pwa/install-managed.sh remove preview`를 실행합니다. 운영 자동 등록을 철회하려면 `remove live`를 사용합니다. 이미 등록한 기기의 데몬 접근을 철회하려면 해당 데몬의 기존 페어링도 관리해야 합니다.
 
 ## 개발·검증
 
