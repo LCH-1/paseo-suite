@@ -74,6 +74,21 @@ Release 페이지에 있는 버전만 되돌릴 수 있습니다(1.0.6·1.0.7은
 
 기존 PC의 설정·대화 파일은 그대로 두고 플러그인 소스만 버전별 경로로 옮깁니다. 설치 체크포인트는 `$PASEO_HOME/suite/checkpoints`에 남습니다. 다른 세션이 수정한 설정은 복구 과정에서 덮어쓰지 않습니다. Windows 설치기는 실행 중인 Paseo 프로세스를 강제 종료하지 않으며, 사용 중인 설치 파일을 교체하기 전 종료를 요청합니다.
 
+## Android에서 Tailscale 전용 PWA 사용
+
+휴대폰에서 Tailscale을 연결하고 Suite의 비공개 HTTPS 주소를 Chrome으로 엽니다. Chrome 메뉴에서 **앱 설치** 또는 **홈 화면에 추가**를 선택합니다. 첫 실행 시 **호스트 추가 → 페어링 링크 붙여넣기**에서 기존 호스트를 연결합니다. 스토어 앱과 PWA는 호스트 등록 및 초안 저장 공간이 별개입니다.
+
+Core에서 `npm run build:pwa --workspace=@getpaseo/app`을 실행한 뒤 Suite에서 아래 두 단계로 발행합니다. NAS에는 Docker와 nginx 이미지, Tailscale Serve용 HTTPS, SSH 배포 계정의 Docker 및 Serve 권한이 필요합니다. 셸 스크립트는 Linux와 IPv4 DNS 리졸버를 사용합니다.
+
+```sh
+node tools/pwa/deploy.mjs preview nas ../paseo-core/packages/app/dist
+# 출력된 HTTPS 검증 주소에서 호스트 연결과 기존 대화 표시를 확인합니다.
+node tools/pwa/deploy.mjs live nas <검증한-릴리즈-ID>
+node tools/pwa/deploy.mjs close-preview nas <같은-릴리즈-ID>
+```
+
+검증 주소는 tailnet의 8445 포트, 홈 화면에 설치할 주소는 8444 포트입니다. 운영 전환은 검증한 웹 파일을 그대로 선택하며, 다음 실행이나 새로고침 때 적용됩니다. 이미 열린 대화 화면은 유지됩니다. 기본 Paseo 릴레이 연결은 이 주소의 WebSocket을 경유하고 종단간 암호화를 유지합니다. 전용 빌드의 네트워크 정책은 외부 릴레이 직접 연결을 차단합니다. 푸시 알림은 현재 웹 구현에서 지원하지 않습니다.
+
 ## 개발·검증
 
 Node 24와 npm을 사용합니다. 본체 checkout과 이 저장소를 나란히 두고 본체 경로를 `PASEO_CORE_ROOT`로 지정할 수도 있습니다.
