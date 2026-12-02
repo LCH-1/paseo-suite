@@ -3,6 +3,7 @@ import io
 import json
 import socket
 import struct
+import threading
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -94,6 +95,40 @@ class ProvisionTests(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         managed.read_config(conf)
+
+    def test_socket_reactivates_after_idle_and_drains_queued_requests(self):
+        # The test retains the original listener exactly as systemd does. Only
+        # the duplicate owned by each generation closes when its idle timer fires.
+        with socket.create_server(("127.0.0.1", 0)) as retained:
+            def queued():
+                connection = socket.create_connection(retained.getsockname(), timeout=3)
+                connection.sendall(
+                    b"POST / HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n"
+                    b"Content-Length: 2\r\n\r\n{}"
+                )
+                return connection
+
+            def read_status(connection):
+                with connection.makefile("rb") as stream:
+                    self.assertIn(b" 403 ", stream.readline())
+                    stream.read()
+
+            for generation in range(2):
+                # Queue a request before activation. The second generation must
+                # accept it even though the previous server has already exited.
+                with queued() as first, retained.dup() as owned:
+                    config = (ORIGIN, set(), b"{}")
+                    with managed.ManagedServer(owned, config) as server:
+                        server.timeout = 0.3
+                        with patch.object(server, "verify_request", return_value=True):
+                            thread = threading.Thread(target=server.serve_until_idle, daemon=True)
+                            thread.start()
+                            read_status(first)
+                            with queued() as second:
+                                read_status(second)
+                            thread.join(timeout=3)
+                            self.assertFalse(thread.is_alive(), f"generation {generation} stayed resident")
+                            self.assertTrue(server.idle)
 
     def test_reject_nonroot_peer_even_with_local_access_to_socket(self):
         with patch.object(socket, "SO_PEERCRED", 17, create=True):

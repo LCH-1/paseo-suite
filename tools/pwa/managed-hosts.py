@@ -72,12 +72,25 @@ def authorize(address, devices):
 
 
 class ManagedServer(socketserver.TCPServer):
+    timeout = 75
+
     # systemd owns binding and listening; use the supplied Unix stream socket
     # directly and serve HTTP with the standard library's stream-server loop.
     def __init__(self, listener, config):
         socketserver.BaseServer.__init__(self, listener.getsockname(), Handler)
         self.socket = listener
         self.config = config
+
+    def serve_until_idle(self):
+        # handle_request sleeps on the systemd listener until the next connection
+        # or one full idle interval. PID 1 keeps the listening fd and its backlog
+        # across exit, including requests arriving as this process shuts down.
+        self.idle = False
+        while not self.idle:
+            self.handle_request()
+
+    def handle_timeout(self):
+        self.idle = True
 
     def verify_request(self, request, client_address):
         # A loopback connection is not proof of origin. Only root (tailscaled) can
@@ -155,7 +168,7 @@ def main():
         if listener.family != socket.AF_UNIX:
             raise RuntimeError("expected Unix stream socket")
         with ManagedServer(listener, config) as server:
-            server.serve_forever()
+            server.serve_until_idle()
 
 
 if __name__ == "__main__":
