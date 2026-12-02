@@ -19,6 +19,46 @@ export class SessionMemory {
     if (!entry || entry.expires <= this.now()) { this.entries.delete(host); return null; }
     return entry;
   }
+  owns(host: string, owner: LoginFlow | ConnectionState) {
+    const entry = this.read(host);
+    return "flowId" in owner ? entry?.flow?.flowId === owner.flowId : entry?.connection?.sessionId === owner.sessionId;
+  }
+  async startLogin(host: string, previous: LoginFlow | null, start: () => Promise<LoginFlow>, cancel: (flowId: string) => Promise<unknown>) {
+    const entry = this.read(host);
+    if (entry?.connection || entry?.flow && entry.flow.flowId !== previous?.flowId) return null;
+    const attempt: Remembered = { connection: null, flow: null, expires: this.now() + 30 * 60_000 };
+    this.entries.set(host, attempt);
+    try {
+      if (previous && entry?.flow) await cancel(previous.flowId);
+      if (this.read(host) !== attempt) return null;
+      const flow = await start();
+      if (this.read(host) !== attempt) {
+        if (!this.owns(host, flow)) await cancel(flow.flowId);
+        return null;
+      }
+      this.flow(host, flow);
+      return flow;
+    } finally {
+      if (this.read(host) === attempt) this.forget(host);
+    }
+  }
+  async connectFlow(host: string, flow: LoginFlow, connect: () => Promise<ConnectionState>, disconnect: (sessionId: string) => Promise<unknown>) {
+    if (!this.owns(host, flow)) return null;
+    const result = await connect();
+    if (!this.owns(host, flow)) {
+      if (!this.owns(host, result)) await disconnect(result.sessionId);
+      return null;
+    }
+    this.connection(host, result);
+    return result;
+  }
+  async enableConnection(host: string, connection: ConnectionState, enable: () => Promise<void>) {
+    if (!this.owns(host, connection)) return false;
+    await enable();
+    if (!this.owns(host, connection)) return false;
+    this.forget(host);
+    return true;
+  }
   connection(host: string, connection: ConnectionState) {
     const previous = this.read(host);
     this.entries.set(host, {

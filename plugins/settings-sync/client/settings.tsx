@@ -43,7 +43,6 @@ function HostSyncSettings({ theme, host, automation }: SyncProps) {
   const busy = working || automatic.busy || automatic.loading || Boolean(pending);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const flowRef = useRef<string | null>(initial?.flow?.flowId ?? null);
   const alive = useRef(true);
   const workRef = useRef(false);
   const scopeDraft = useRef(false);
@@ -65,10 +64,11 @@ function HostSyncSettings({ theme, host, automation }: SyncProps) {
     alive.current = true;
     let canceled = false;
     if (initial?.connection) {
+      const remembered = initial.connection;
       setBusy(true);
       if (initial.pending) void continueRestore();
-      else void resume({ sessionId: initial.connection.sessionId }).then((result) => {
-        if (canceled) return;
+      else void resume({ sessionId: remembered.sessionId }).then((result) => {
+        if (canceled || (result || sessionMemory.read(host.id)) && !sessionMemory.owns(host.id, remembered)) return;
         if (result) sessionMemory.connection(host.id, result);
         else sessionMemory.forget(host.id);
         setConnection(result);
@@ -86,17 +86,19 @@ function HostSyncSettings({ theme, host, automation }: SyncProps) {
     let pending = false;
     const timer = setInterval(() => {
       if (pending) return;
+      const current = sessionMemory.read(host.id);
+      if (current && current.flow?.flowId !== flow.flowId) { clearInterval(timer); return; }
       if (Date.now() > flow.expires) {
         clearInterval(timer); sessionMemory.forget(host.id); setFlow(null); setError("GitHub 로그인 코드가 만료되었습니다."); return;
       }
       pending = true;
       void pollLogin({ flowId: flow.flowId }).then((result) => {
-        if (!canceled && result.ready) {
+        if (!canceled && result.ready && sessionMemory.owns(host.id, flow)) {
           const next = { ...flow, ready: true, login: result.login };
           sessionMemory.flow(host.id, next); setFlow(next);
         }
       }).catch((reason: unknown) => {
-        if (!canceled) { clearInterval(timer); sessionMemory.forget(host.id); setError(reason instanceof Error ? reason.message : "로그인 상태를 확인하지 못했습니다."); setFlow(null); }
+        if (!canceled && sessionMemory.owns(host.id, flow)) { clearInterval(timer); sessionMemory.forget(host.id); setError(reason instanceof Error ? reason.message : "로그인 상태를 확인하지 못했습니다."); setFlow(null); }
       }).finally(() => { pending = false; });
     }, 5000);
     return () => { canceled = true; clearInterval(timer); };
@@ -125,26 +127,21 @@ function HostSyncSettings({ theme, host, automation }: SyncProps) {
   }
 
   async function signIn(force = false) {
-    if (flowRef.current) await cancelLogin({ flowId: flowRef.current });
-    const result = await startLogin({ force });
-    const next = { ...result, expires: Date.now() + result.expiresIn * 1000 };
-    sessionMemory.flow(host.id, next);
-    if (!alive.current) return;
-    flowRef.current = result.flowId;
+    const next = await sessionMemory.startLogin(host.id, flow, async () => {
+      const result = await startLogin({ force });
+      return { ...result, expires: Date.now() + result.expiresIn * 1000 };
+    }, (flowId) => cancelLogin({ flowId }));
+    if (!next || !alive.current || !sessionMemory.owns(host.id, next)) return;
     setFlow(next);
-    if (result.url && !result.ready) await openExternalUrl(result.url);
+    if (next.url && !next.ready) await openExternalUrl(next.url);
   }
 
   async function unlock() {
     if (!flow?.ready) return;
-    const result = await connect({ flowId: flow.flowId, password });
-    sessionMemory.connection(host.id, result);
-    if (!alive.current) return;
-    flowRef.current = null;
+    const result = await sessionMemory.connectFlow(host.id, flow, () => connect({ flowId: flow.flowId, password }), (sessionId) => disconnect({ sessionId }));
+    if (!result || !alive.current || !sessionMemory.owns(host.id, result)) return;
     setConnection(result); setPassword(""); setFlow(null); setOverwrite(false);
-    await automation.enable(result.sessionId, selectedScopes);
-    sessionMemory.forget(host.id);
-    if (!alive.current) return;
+    if (!await sessionMemory.enableConnection(host.id, result, () => automation.enable(result.sessionId, selectedScopes)) || !alive.current) return;
     setConnection(null);
     setNotice("자동 동기화를 연결했습니다. 이후 변경도 자동으로 처리합니다.");
   }
@@ -152,7 +149,7 @@ function HostSyncSettings({ theme, host, automation }: SyncProps) {
   async function refreshBackup() {
     if (!connection) return;
     const result = await resume({ sessionId: connection.sessionId });
-    if (!alive.current) return;
+    if (!alive.current || (result || sessionMemory.read(host.id)) && !sessionMemory.owns(host.id, connection)) return;
     if (result) sessionMemory.connection(host.id, result); else sessionMemory.forget(host.id);
     setConnection(result); setSummary(null); setOverwrite(false);
     setNotice(!result ? "연결이 만료되었습니다. 다시 연결하세요." : result.hasBackup ? "저장된 백업을 찾았습니다. 미리보기를 열어 복원하세요." : "아직 백업이 없습니다. 기존 PC에서 같은 GitHub 계정으로 백업을 올린 뒤 다시 찾기를 누르세요.");
@@ -161,7 +158,7 @@ function HostSyncSettings({ theme, host, automation }: SyncProps) {
   async function loadPreview() {
     if (!connection) return;
     const result = await preview({ sessionId: connection.sessionId, scopes: selectedScopes });
-    if (!alive.current) return;
+    if (!alive.current || !sessionMemory.owns(host.id, connection)) return;
     const next = { ...connection, hasBackup: true, createdAt: result.createdAt };
     sessionMemory.connection(host.id, next); setConnection(next);
     setClientBefore(stableString(capture(browserStorage(), selectedScopes)));
@@ -172,7 +169,7 @@ function HostSyncSettings({ theme, host, automation }: SyncProps) {
   async function upload() {
     if (!connection) return;
     const result = await push({ sessionId: connection.sessionId, client: capture(browserStorage(), selectedScopes), scopes: selectedScopes });
-    if (!alive.current) return;
+    if (!alive.current || !sessionMemory.owns(host.id, connection)) return;
     const next = { ...connection, hasBackup: true, createdAt: result.createdAt };
     sessionMemory.connection(host.id, next); setConnection(next);
     setSummary(null); setOverwrite(false);
@@ -201,7 +198,7 @@ function HostSyncSettings({ theme, host, automation }: SyncProps) {
 
   async function resetManualConnection() {
     const sessionId = connection?.sessionId;
-    sessionMemory.forget(host.id);
+    if (connection && sessionMemory.owns(host.id, connection)) sessionMemory.forget(host.id);
     setPending(null); setConnection(null); setSummary(null); setPassword(""); setFlow(null);
     if (sessionId) await disconnect({ sessionId });
   }
@@ -251,7 +248,12 @@ function HostSyncSettings({ theme, host, automation }: SyncProps) {
           <SettingsAction label="이 PC의 현재 환경으로 충돌 해결" hint="현재 환경을 새 암호화 백업으로 저장합니다. 이전 백업은 보존됩니다." actionLabel="이 PC 사용" disabled={busy} onPress={() => void run(() => automation.synchronize("local"))} />
           <SettingsAction label="클라우드의 환경으로 충돌 해결" hint="저장된 환경을 이 PC에 다시 적용합니다." actionLabel="클라우드 사용" disabled={busy} onPress={() => void run(() => automation.synchronize("remote"))} />
         </> : <SettingsAction label="자동 동기화 상태 확인" actionLabel="지금 동기화" disabled={busy} onPress={() => void run(() => automation.synchronize())} />)}
-        <SettingsAction label="자동 동기화를 끄고 보관한 키 지우기" actionLabel="연결 해제" disabled={busy} onPress={() => void run(async () => { await automation.disable(); sessionMemory.forget(host.id); setConnection(null); setFlow(null); setPassword(""); })} />
+        <SettingsAction label="자동 동기화를 끄고 보관한 키 지우기" actionLabel="연결 해제" disabled={busy} onPress={() => void run(async () => {
+          const remembered = sessionMemory.read(host.id);
+          await automation.disable();
+          if (sessionMemory.read(host.id) === remembered) sessionMemory.forget(host.id);
+          if (alive.current) { setConnection(null); setFlow(null); setPassword(""); }
+        })} />
       </SettingsSection>
     </> : !connection ? <>
       <SettingsSection title="GitHub 로그인">
@@ -265,7 +267,7 @@ function HostSyncSettings({ theme, host, automation }: SyncProps) {
       </SettingsSection>}
     </> : <>
       <SettingsSection title={`${connection.login} · GitHub Gist 동기화`}>
-        <SettingsAction label="이 연결을 유지하고 백업·복원을 자동으로 진행" hint="OS 보안 저장소에 키를 보관하고 위에서 선택한 항목의 변경을 동기화합니다." actionLabel="자동 동기화 시작" disabled={busy} onPress={() => void run(async () => { await automation.enable(connection.sessionId, selectedScopes); sessionMemory.forget(host.id); setConnection(null); })} />
+        <SettingsAction label="이 연결을 유지하고 백업·복원을 자동으로 진행" hint="OS 보안 저장소에 키를 보관하고 위에서 선택한 항목의 변경을 동기화합니다." actionLabel="자동 동기화 시작" disabled={busy} onPress={() => void run(async () => { if (await sessionMemory.enableConnection(host.id, connection, () => automation.enable(connection.sessionId, selectedScopes)) && alive.current) setConnection(null); })} />
         <SettingsRow label="동기화 범위" hint="위에서 선택한 항목만 백업·복원합니다. 서버·프로바이더·플러그인 설정은 현재 호스트에 적용하며 다른 원격 호스트 자체의 설정은 변경하지 않습니다." />
         <SettingsRow label={connection.hasBackup ? "저장된 백업이 있습니다" : "이 계정에 저장된 백업이 없습니다"} hint={connection.hasBackup ? `백업 시각: ${connection.createdAt}. 로그인만으로 복원되지는 않습니다. 미리보기에서 복원 범위를 선택하세요.` : "기존 환경이 있는 PC에서 같은 GitHub 계정으로 로그인하고 백업 올리기를 완료한 뒤, 여기서 백업 다시 찾기를 누르세요."} />
         <SettingsAction label="GitHub의 백업 상태 새로고침" actionLabel="백업 다시 찾기" disabled={busy} onPress={() => void run(refreshBackup)} />
@@ -280,7 +282,9 @@ function HostSyncSettings({ theme, host, automation }: SyncProps) {
         <SettingsAction label="선택한 항목 적용" hint="위에서 선택한 범위를 복원합니다. 플러그인은 신뢰하는 코드만 적용하세요. 현재 기기에만 있는 호스트와 플러그인은 유지하며 서버의 이전 설정은 로컬에 보관합니다." actionLabel="복원" disabled={busy || !hasSelectedScopes} onPress={() => void run(download)} />
       </SettingsSection>}
       <SettingsAction label="GitHub 연결과 복구 암호 지우기" actionLabel="연결 해제" disabled={busy} onPress={() => void run(async () => {
-        await disconnect({ sessionId: connection.sessionId }); sessionMemory.forget(host.id); setConnection(null); setSummary(null); setPassword("");
+        await disconnect({ sessionId: connection.sessionId });
+        if (sessionMemory.owns(host.id, connection)) sessionMemory.forget(host.id);
+        if (alive.current) { setConnection(null); setSummary(null); setPassword(""); }
       })} />
     </>}
     {busy && <Text style={{ color: muted }}>처리 중…</Text>}

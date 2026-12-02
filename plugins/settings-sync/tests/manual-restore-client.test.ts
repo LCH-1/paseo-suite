@@ -159,6 +159,60 @@ test("refreshing metadata for the same connection keeps its active restore runne
   assert.equal(f.memory.read(f.host)?.pending, undefined);
 });
 
+const login = (flowId: string) => ({ flowId, code: null, url: null, expires: Date.now() + 60_000, ready: true, login: flowId });
+
+test("only the latest login screen may remember its start reply on the same host", async () => {
+  const memory = new SessionMemory(), delayed = gate<ReturnType<typeof login>>(), canceled: string[] = [];
+  const cancel = async (id: string) => { canceled.push(id); };
+  const first = memory.startLogin("host", null, () => delayed.promise, cancel);
+  const second = await memory.startLogin("host", null, async () => login("B"), cancel);
+  delayed.resolve(login("A"));
+  assert.equal(await first, null);
+  assert.equal(second?.flowId, "B");
+  assert.equal(memory.read("host")?.flow?.flowId, "B");
+  assert.deepEqual(canceled, ["A"]);
+});
+
+test("a late unlock disconnects only its abandoned session and preserves the replacement restore", async () => {
+  const f = fixture(), flow = login("old"), delayed = gate<typeof f.connection>();
+  f.memory.flow(f.host, flow);
+  const dropped: string[] = [];
+  const old = f.memory.connectFlow(f.host, flow, () => delayed.promise, async id => { dropped.push(id); });
+  f.memory.connection(f.host, f.connection);
+  const pending = { input: f.input, scopes: f.scopes, before: "preserved", phase: "server" as const };
+  f.memory.pending(f.host, pending);
+  const owns = f.memory.claimRestore(f.host);
+  const abandoned = { ...f.connection, sessionId: randomUUID() };
+  delayed.resolve(abandoned);
+  assert.equal(await old, null);
+  assert.deepEqual(dropped, [abandoned.sessionId]);
+  assert.equal(f.memory.read(f.host)?.connection?.sessionId, f.connection.sessionId);
+  assert.deepEqual(f.memory.read(f.host)?.pending, pending);
+  assert.equal(owns(), true);
+});
+
+test("late automatic enable cannot erase a newer login or rerun under an obsolete connection", async () => {
+  const f = fixture(), wait = gate<void>();
+  let calls = 0;
+  const enable = async () => { calls++; await wait.promise; };
+  const old = f.memory.enableConnection(f.host, f.connection, enable);
+  f.memory.flow(f.host, login("new"));
+  wait.resolve();
+  assert.equal(await old, false);
+  assert.equal(await f.memory.enableConnection(f.host, f.connection, enable), false);
+  assert.equal(calls, 1);
+  assert.equal(f.memory.read(f.host)?.flow?.flowId, "new");
+});
+
+test("a successful unlock can be resumed after leaving its screen and consumed by that session", async () => {
+  const f = fixture(), flow = login("current");
+  f.memory.flow(f.host, flow);
+  assert.deepEqual(await f.memory.connectFlow(f.host, flow, async () => f.connection, async () => assert.fail()), f.connection);
+  assert.equal(f.memory.read(f.host)?.connection?.sessionId, f.connection.sessionId);
+  assert.equal(await f.memory.enableConnection(f.host, f.connection, async () => {}), true);
+  assert.equal(f.memory.read(f.host), null);
+});
+
 test("automatic restoration of the same goal while manual restoration waits is acknowledged without a false conflict or replay", async () => {
   const f = fixture(), clientId = randomUUID(), operationId = randomUUID();
   const ready = { ...offStatus, enabled: true, ownerClientId: clientId, state: "ready" as const, scopes: f.scopes };
