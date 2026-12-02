@@ -43,7 +43,9 @@ export class AutoClient {
     return this.clientId = clientId;
   }
   private queue(work: () => Promise<void>) {
-    const task = this.tail.then(work);
+    const task = this.tail.then(() => {
+      if (!this.stopped) return work();
+    });
     this.tail = task.catch(() => undefined);
     return task;
   }
@@ -69,6 +71,7 @@ export class AutoClient {
     try {
       const clientId = this.identity();
       let status = await this.transport.status();
+      if (this.stopped) return;
       this.update({ status });
       if (status.enabled && status.ownerClientId === clientId && (status.state !== "conflict" || force)) {
         const storage = this.storage();

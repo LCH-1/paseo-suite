@@ -105,7 +105,9 @@ rmdir "$config_dir"
 
 연결 정보는 설치 시점의 소유자 전용 레지스트리에서 읽습니다. 호스트 구성이나 휴대폰이 바뀌면 새 구성으로 같은 절차를 실행합니다. 기본 TLS 릴레이를 쓰는 호스트를 지원합니다. 등록 요청은 같은 HTTPS 주소에서 받고, Tailscale이 확인한 요청 기기의 노드 ID와 소유 계정이 일치할 때만 응답합니다. 페어링 정보는 웹 빌드나 정적 파일에 포함하지 않습니다.
 
-직전 구성은 `sudo bash tools/pwa/install-managed.sh rollback live`로 복구합니다. 검증 후에는 웹의 `close-preview` 전에 `sudo bash tools/pwa/install-managed.sh remove preview`를 실행합니다. 운영 자동 등록을 철회하려면 `remove live`를 사용합니다. 이미 등록한 기기의 데몬 접근을 철회하려면 해당 데몬의 기존 페어링도 관리해야 합니다.
+직전 구성은 `sudo bash tools/pwa/install-managed.sh rollback live`로 복구합니다. 프리뷰의 자동 등록을 켰다면 웹의 `close-preview` 전에 `sudo bash tools/pwa/install-managed.sh remove preview`를 실행합니다. 승격을 보류한 후보도 그 후보의 릴리즈 ID로 프리뷰만 종료할 수 있습니다. 운영 자동 등록을 철회하려면 `remove live`를 사용합니다. 이미 등록한 기기의 데몬 접근을 철회하려면 해당 데몬의 기존 페어링도 관리해야 합니다.
+
+프리뷰 배포는 Core 앱의 Playwright Chromium으로 새 웹 번들과 Suite 탭 플러그인을 먼저 엽니다. Chromium을 처음 설치할 때는 Core에서 `npx playwright install chromium`을 실행하세요. 호스트별 UI 플러그인의 빌드가 다르면 각 호스트의 플러그인 카탈로그에서 얻은 `clientBundle` 파일을 `preview HOST DIST` 뒤에 나열하세요. 같은 내용은 한 번만 검사하며, 두 대화 탭이 함께 남는지와 파일명 해시가 바뀌어도 동일한 모듈에 연결되는지 확인합니다.
 
 ## 개발·검증
 

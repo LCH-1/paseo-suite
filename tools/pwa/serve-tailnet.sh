@@ -39,14 +39,22 @@ jq -e --arg p "$tls_port" --arg h "$authority" --arg b "$backend" \
       $routes == {"/": {"Proxy": $b}, "/_paseo/managed-hosts": {"Proxy": $managed}})))
 ' <<<"$serve_state" >/dev/null || { echo "Tailscale port already assigned" >&2; exit 1; }
 container="paseo-suite-pwa-$slot"
+check_container() {
+  jq -e --arg slot "$slot" --arg img "$1" --arg site "$site" '.[0] |
+    .Config.Labels["paseo-suite.pwa.slot"] == $slot and ($img == "" or .Image == $img) and
+    .HostConfig.NetworkMode == "host" and .HostConfig.ReadonlyRootfs and
+    .Config.User == "65534:65534" and .Path == "nginx" and
+    .Args == ["-c", ("/site/" + $slot + "/nginx.conf"), "-g", "daemon off;"] and
+    any(.Mounts[]; .Source == $site and .Destination == "/site" and (.RW|not))
+  ' >/dev/null || { echo "Unexpected PWA container configuration" >&2; return 1; }
+}
 if [[ $action == close-preview ]]; then
   if jq -e --arg h "$authority" '.Web[$h].Handlers["/_paseo/managed-hosts"] != null' <<<"$serve_state" >/dev/null; then
     echo "Remove the private managed preview endpoint before closing preview." >&2
     exit 1
   fi
-  test "$(readlink "$site/live/current")" = "../releases/$release"
   test "$(readlink "$site/preview/current")" = "../releases/$release"
-  test "$(docker inspect -f '{{index .Config.Labels "paseo-suite.pwa.slot"}}' "$container")" = preview
+  docker container inspect "$container" | check_container ""
   if jq -e --arg h "$authority" '.Web[$h] != null' <<<"$serve_state" >/dev/null; then
     sudo -n tailscale serve --https="$tls_port" "$backend" off
   fi
@@ -74,13 +82,7 @@ existed=0
 running=false
 if config=$(docker container inspect "$container" 2>/dev/null); then
   existed=1
-  jq -e --arg slot "$slot" --arg img "$image_id" --arg site "$site" '.[0] |
-    .Config.Labels["paseo-suite.pwa.slot"] == $slot and .Image == $img and
-    .HostConfig.NetworkMode == "host" and .HostConfig.ReadonlyRootfs and
-    .Config.User == "65534:65534" and .Path == "nginx" and
-    .Args == ["-c", ("/site/" + $slot + "/nginx.conf"), "-g", "daemon off;"] and
-    any(.Mounts[]; .Source == $site and .Destination == "/site" and (.RW|not))
-  ' <<<"$config" >/dev/null || { echo "Unexpected PWA container configuration" >&2; exit 1; }
+  check_container "$image_id" <<<"$config"
   running=$(jq -r '.[0].State.Running' <<<"$config")
 fi
 old=$(readlink "$site/$slot/current" || :)

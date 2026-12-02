@@ -230,9 +230,13 @@ test(
   async () => {
     await runInstallerProbe(`
 $script:downloads = 0
+$script:badDownload = $false
 function Invoke-SuiteRequest($Asset, $Tag, $OutFile) {
   $script:downloads++
-  if ($Asset -eq 'Paseo-Suite-1.2.3-x64.exe') { Set-Content $OutFile 'owned installer'; return }
+  if ($Asset -eq 'Paseo-Suite-1.2.3-x64.exe') {
+    if ($script:badDownload) { Set-Content $OutFile 'invalid download' } else { Set-Content $OutFile 'owned installer' }
+    return
+  }
   if ($Asset -eq 'install.ps1') { Set-Content $OutFile 'owned helper'; return }
   @('${createHash("sha256").update("owned installer\r\n").digest("hex")}  Paseo-Suite-1.2.3-x64.exe', '${createHash("sha256").update("owned helper\r\n").digest("hex")}  install.ps1') | Set-Content $OutFile
 }
@@ -242,9 +246,13 @@ Assert (Test-Path $file) 'missing verified installer'
 $again = Save-SuiteRelease $release
 Assert ($again -eq $file -and $script:downloads -eq 3) 'download repeated'
 Set-Content $file 'tampered'
+$repaired = Save-SuiteRelease $release
+Assert ($repaired -eq $file -and $script:downloads -eq 6 -and (Get-Content $file) -eq 'owned installer') 'corrupt cache was not recovered'
+Set-Content $file 'tampered again'
+$script:badDownload = $true
 $caught = $false
 try { Save-SuiteRelease $release } catch { $caught = $_.Exception.Message -like '*SHA256 verification failed*' }
-Assert $caught 'tampered cached installer accepted'
+Assert ($caught -and $script:downloads -eq 9 -and (Get-Content $file) -eq 'tampered again') 'invalid replacement overwrote the cache'
 `);
   },
 );

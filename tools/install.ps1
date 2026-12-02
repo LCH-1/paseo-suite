@@ -114,14 +114,14 @@ function Assert-SuiteChecksum {
     param([string]$File, [string]$Checksums)
     $name = [IO.Path]::GetFileName($File)
     $lines = @(Get-Content -LiteralPath $Checksums | Where-Object { $_ -match ('^[a-fA-F0-9]{64}  ' + [regex]::Escape($name) + '$') })
-    if ($lines.Count -ne 1) { throw "Missing or duplicate SHA256: $name" }
+    if ($lines.Count -ne 1) { throw [IO.InvalidDataException]::new("Missing or duplicate SHA256: $name") }
     $expected = $lines[0].Substring(0, 64)
     $stream = [IO.File]::OpenRead($File)
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $actual = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
     finally { $sha.Dispose(); $stream.Dispose() }
     if ($actual -ine $expected) {
-        throw "SHA256 verification failed: $name"
+        throw [IO.InvalidDataException]::new("SHA256 verification failed: $name")
     }
 }
 
@@ -134,10 +134,14 @@ function Save-SuiteRelease {
     $directory = Join-Path $script:UpdaterRoot $Release.Tag
     New-Item -ItemType Directory -Path $directory -Force | Out-Null
     if (@($verified + 'SHA256SUMS' | Where-Object { -not (Test-Path -LiteralPath (Join-Path $directory $_)) }).Count -eq 0) {
-        foreach ($name in $verified) {
-            Assert-SuiteChecksum (Join-Path $directory $name) (Join-Path $directory 'SHA256SUMS')
+        try {
+            foreach ($name in $verified) {
+                Assert-SuiteChecksum (Join-Path $directory $name) (Join-Path $directory 'SHA256SUMS')
+            }
+            return Join-Path $directory $Release.Installer
+        } catch [IO.InvalidDataException] {
+            Write-Warning "Cached $($Release.Tag) failed checksum verification. Downloading a fresh copy."
         }
-        return Join-Path $directory $Release.Installer
     }
     # Every download gets its own directory; an interrupted transfer is never installed.
     $temporary = Join-Path $directory ([guid]::NewGuid().ToString('N'))

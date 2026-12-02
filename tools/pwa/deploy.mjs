@@ -6,14 +6,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const [phase, host, input] = process.argv.slice(2);
+const [phase, host, input, ...catalogFiles] = process.argv.slice(2);
 if (
   !["preview", "live", "close-preview"].includes(phase) ||
   !/^[a-zA-Z0-9][\w.-]*$/.test(host ?? "") ||
-  !input
+  !input ||
+  (phase !== "preview" && catalogFiles.length)
 ) {
   throw new Error(
-    "Usage: node tools/pwa/deploy.mjs preview HOST DIST | live|close-preview HOST RELEASE_ID",
+    "Usage: node tools/pwa/deploy.mjs preview HOST DIST [HOST_UI_CATALOG.js ...] | live|close-preview HOST RELEASE_ID",
   );
 }
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -76,6 +77,11 @@ if (phase === "preview") {
   run(process.execPath, [
     path.join(here, "../../plugins/ui/modules/tabs/build-plugin.cjs"),
     `--check-dist=${dist}`,
+  ]);
+  run(process.execPath, [
+    path.join(here, "verify-tabs.mjs"),
+    dist,
+    ...catalogFiles,
   ]);
   const local = await mkdtemp(path.join(tmpdir(), "paseo-pwa-"));
   let stage = "";

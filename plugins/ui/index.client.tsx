@@ -69,21 +69,31 @@ export default function contribute(client: PluginClientContext) {
     }),
   ];
   let stopped = false;
-  let pending: Promise<void> = Promise.resolve();
+  let reading = false;
+  let dirty = false;
   const refresh = () => {
-    pending = pending
-      .catch(() => {})
-      .then(async () => {
-        if (stopped) return;
-        const result = await client.rpc(methods.read, {});
-        if (stopped) return;
-        if (result.status !== "ready") throw new Error(result.error);
-        modules.apply(settings.schema.parse(result.values));
-      });
-    void pending.catch((error) => {
-      if (!stopped)
-        console.error("[paseo-ui] 설정을 적용하지 못했습니다.", error);
-    });
+    if (stopped) return;
+    dirty = true;
+    if (reading) return;
+    reading = true;
+    void (async () => {
+      try {
+        while (dirty && !stopped) {
+          dirty = false;
+          try {
+            const result = await client.rpc(methods.read, {});
+            if (stopped) return;
+            if (result.status !== "ready") throw new Error(result.error);
+            modules.apply(settings.schema.parse(result.values));
+          } catch (error) {
+            if (!stopped)
+              console.error("[paseo-ui] 설정을 적용하지 못했습니다.", error);
+          }
+        }
+      } finally {
+        reading = false;
+      }
+    })();
   };
   const observation = client.paseo.observeEvents([
     "status.plugin_settings_changed",
@@ -97,10 +107,11 @@ export default function contribute(client: PluginClientContext) {
     error: (error) =>
       console.error("[paseo-ui] 설정 관찰이 중단되었습니다.", error),
   });
-  void observation.ready.catch((error) =>
-    console.error("[paseo-ui] 설정 관찰을 시작하지 못했습니다.", error),
-  );
-  refresh();
+  void observation.ready.catch((error) => {
+    if (stopped) return;
+    console.error("[paseo-ui] 설정 관찰을 시작하지 못했습니다.", error);
+    refresh();
+  });
   return async () => {
     stopped = true;
     unsubscribe();
