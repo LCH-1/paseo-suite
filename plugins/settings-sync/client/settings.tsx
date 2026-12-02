@@ -68,9 +68,11 @@ function HostSyncSettings({ theme, host, automation }: SyncProps) {
       setBusy(true);
       if (initial.pending) void continueRestore();
       else void resume({ sessionId: initial.connection.sessionId }).then((result) => {
+        if (canceled) return;
         if (result) sessionMemory.connection(host.id, result);
         else sessionMemory.forget(host.id);
-        if (!canceled) { setConnection(result); if (!result) setNotice("연결이 만료되었습니다. GitHub 로그인과 백업 암호로 다시 연결하세요."); }
+        setConnection(result);
+        if (!result) setNotice("연결이 만료되었습니다. GitHub 로그인과 백업 암호로 다시 연결하세요.");
       }).catch((reason: unknown) => {
         if (!canceled) setError(reason instanceof Error ? reason.message : "연결 상태를 확인하지 못했습니다.");
       }).finally(() => { if (!canceled) setBusy(false); });
@@ -150,6 +152,7 @@ function HostSyncSettings({ theme, host, automation }: SyncProps) {
   async function refreshBackup() {
     if (!connection) return;
     const result = await resume({ sessionId: connection.sessionId });
+    if (!alive.current) return;
     if (result) sessionMemory.connection(host.id, result); else sessionMemory.forget(host.id);
     setConnection(result); setSummary(null); setOverwrite(false);
     setNotice(!result ? "연결이 만료되었습니다. 다시 연결하세요." : result.hasBackup ? "저장된 백업을 찾았습니다. 미리보기를 열어 복원하세요." : "아직 백업이 없습니다. 기존 PC에서 같은 GitHub 계정으로 백업을 올린 뒤 다시 찾기를 누르세요.");
@@ -158,6 +161,7 @@ function HostSyncSettings({ theme, host, automation }: SyncProps) {
   async function loadPreview() {
     if (!connection) return;
     const result = await preview({ sessionId: connection.sessionId, scopes: selectedScopes });
+    if (!alive.current) return;
     const next = { ...connection, hasBackup: true, createdAt: result.createdAt };
     sessionMemory.connection(host.id, next); setConnection(next);
     setClientBefore(stableString(capture(browserStorage(), selectedScopes)));
@@ -168,6 +172,7 @@ function HostSyncSettings({ theme, host, automation }: SyncProps) {
   async function upload() {
     if (!connection) return;
     const result = await push({ sessionId: connection.sessionId, client: capture(browserStorage(), selectedScopes), scopes: selectedScopes });
+    if (!alive.current) return;
     const next = { ...connection, hasBackup: true, createdAt: result.createdAt };
     sessionMemory.connection(host.id, next); setConnection(next);
     setSummary(null); setOverwrite(false);

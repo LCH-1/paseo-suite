@@ -28,7 +28,7 @@ const usable = (value: unknown): value is SharedCredential => {
   );
 };
 
-export async function readVault(home: string, log: (message: string) => void = console.log): Promise<SharedCredential[]> {
+export async function readVault(home: string, log: (message: string) => void = console.log): Promise<VaultRecord[]> {
   let raw: string;
   try {
     raw = await readFile(vaultFile(home), "utf8");

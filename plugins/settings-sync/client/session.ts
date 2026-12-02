@@ -21,7 +21,10 @@ export class SessionMemory {
   }
   connection(host: string, connection: ConnectionState) {
     const previous = this.read(host);
-    this.entries.set(host, { connection, flow: null, expires: this.now() + 30 * 60_000, ...(previous?.connection?.sessionId === connection.sessionId && previous.pending ? { pending: previous.pending } : {}) });
+    this.entries.set(host, {
+      ...(previous?.connection?.sessionId === connection.sessionId ? previous : {}),
+      connection, flow: null, expires: this.now() + 30 * 60_000,
+    });
   }
   pending(host: string, pending: PendingManualRestore) {
     const entry = this.read(host);

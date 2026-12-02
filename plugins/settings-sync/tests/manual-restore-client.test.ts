@@ -147,6 +147,18 @@ test("changing the host connection invalidates an old pending response", async (
   assert.equal(f.values.get("@paseo:preferred-editor"), "before");
 });
 
+test("refreshing metadata for the same connection keeps its active restore runner", async () => {
+  const f = fixture(), delayed = gate<RestoreStatus>();
+  f.calls.start = async () => delayed.promise;
+  const restore = finishManualRestore(f.options);
+  f.memory.connection(f.host, { ...f.connection, createdAt: "refreshed-date" });
+  delayed.resolve(f.completed);
+  assert.deepEqual(await restore, { backupDirectory: "synthetic-backup" });
+  assert.equal(f.values.get("@paseo:preferred-editor"), "remote");
+  assert.equal(f.counts().releases, 1);
+  assert.equal(f.memory.read(f.host)?.pending, undefined);
+});
+
 test("automatic restoration of the same goal while manual restoration waits is acknowledged without a false conflict or replay", async () => {
   const f = fixture(), clientId = randomUUID(), operationId = randomUUID();
   const ready = { ...offStatus, enabled: true, ownerClientId: clientId, state: "ready" as const, scopes: f.scopes };
