@@ -497,7 +497,7 @@ test("오래되거나 미래인 조회 제한과 다른 로그인 오류를 새 
 test("Paseo 내장 보고서를 로컬 계정에 매칭한다", () => {
   const readings = mapReports(accounts, [report()], {});
   assert.equal(readings[0].id, "a");
-  assert.equal(readings[0].fiveHour.used, 20);
+  assert.equal(readings[0].fiveHour?.used, 20);
   assert.equal(readings[0].weekly.used, 40);
   assert.equal(readings[0].capacity, 20);
   assert.equal("email" in readings[0], false);
@@ -517,7 +517,7 @@ test("Windows 보조 사용량을 매칭하고 같은 실제 계정을 중복 �
   );
   const failedNative = { ...report(), report: { status: "error" } };
   assert.equal(
-    mapReports(accounts, [failedNative, windows], {})[0].fiveHour.used,
+    mapReports(accounts, [failedNative, windows], {})[0].fiveHour?.used,
     20,
   );
   assert.equal(
@@ -534,7 +534,7 @@ test("같은 이메일에 조직이 여러 개면 조직 ID까지 매칭한다",
   const wrong = report("a@example.test", "claude:account.org-b");
   wrong.report.windows[0].usedPct = 99;
   assert.equal(
-    mapReports(accounts, [wrong, report()], {})[0].fiveHour.used,
+    mapReports(accounts, [wrong, report()], {})[0].fiveHour?.used,
     20,
   );
 });
@@ -624,7 +624,7 @@ test("불완전하거나 오래된 기본 보고서 대신 정상 Windows 보고
   reset.report.windows[0].resetsAt = new Date(now - 1).toISOString();
   for (const first of [incomplete, stale, invalid, reset]) {
     assert.equal(
-      mapReports(accounts, [first, windows], {}, now)[0].fiveHour.used,
+      mapReports(accounts, [first, windows], {}, now)[0].fiveHour?.used,
       20,
     );
     assert.equal(mapReports(accounts, [windows, first], {}, now).length, 1);
@@ -645,7 +645,7 @@ test("같은 계정의 최신 소진 보고서를 오래된 여유 보고서로 
   ]) {
     const readings = mapReports(accounts, sources, {}, now);
     assert.equal(readings.length, 1);
-    assert.equal(readings[0].fiveHour.used, 100);
+    assert.equal(readings[0].fiveHour?.used, 100);
     assert.equal(selectAccount(readings, now), null);
   }
 });

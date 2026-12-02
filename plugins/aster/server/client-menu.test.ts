@@ -62,9 +62,9 @@ test("각 계열 최신부터 순환하고 같은 버전 변형은 함께 두며
 test("모델 브라우저는 활성 호스트의 구버전만 숨기고 기존 선택·검색·해제를 보존한다", () => {
   const f = fixture();
   f.dispose();
-  const received: any[] = [];
+  const received: unknown[] = [];
   const browser = {
-    useModelBrowser: (options: any) => {
+    useModelBrowser: <T>(options: T) => {
       received.push(options);
       return options;
     },

@@ -82,9 +82,7 @@ export class LocalDaemon {
         : [AbortSignal.timeout(options.timeoutMs)]),
     ]);
     signal.throwIfAborted();
-    const run = this.run(task, signal);
-    run.catch(() => undefined);
-    return sharedResult(run, signal);
+    return this.run(task, signal);
   }
 
   /** Closes the connection; nothing is asked or opened through this one again. */
@@ -107,17 +105,25 @@ export class LocalDaemon {
       const kept = opened.connected;
       let asked = false;
       try {
-        const client = await opened.client;
+        const client = await sharedResult(opened.client, signal);
         opened.resolved = client;
+        signal.throwIfAborted();
         // Connected already: an instant answer. Dropped while idle: the same client connects again.
-        await sharedResult(client.connect(), this.lifetime.signal);
+        await sharedResult(client.connect(), signal);
         opened.connected = true;
+        signal.throwIfAborted();
         asked = true;
-        const result = await task(client);
+        const result = await sharedResult(task(client), signal);
         this.release(opened, false);
         return result;
       } catch (error) {
-        const gone = !asked || connectionLost(error);
+        const canceled = signal.aborted && error === signal.reason;
+        const gone = canceled
+          ? error instanceof DOMException &&
+            error.name === "TimeoutError" &&
+            !opened.connected &&
+            opened.users === 1
+          : !asked || connectionLost(error);
         this.release(opened, gone);
         // Once: a kept connection may only be stale, and a lost question never reached an answer.
         // A new connection that cannot connect means the daemon is not there right now.

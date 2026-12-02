@@ -1,6 +1,6 @@
 {
   "name": "paseo-aster",
-  "version": "0.3.34",
+  "version": "0.3.35",
   "paseoRuntimeAssets": [
     "server/codex-proxy.mjs",
     "server/codex-runtime.mjs",
@@ -49,8 +49,8 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test server/*.test.ts",
-    "verify:bundle": "tsx server/check-bundle.ts",
+    "test": "tsx --test server/*.test.ts server/*.test.mjs",
+    "verify:bundle": "node ../../tools/build.mjs --only=aster --out=.check/aster-bundle",
     "status": "tsx server/status.ts",
     "configure": "tsx server/setup.ts"
   },

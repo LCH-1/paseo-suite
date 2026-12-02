@@ -3,7 +3,7 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "lib": ["ES2023"],
+    "lib": ["ES2023", "ES2024.Promise", "DOM"],
     "types": ["node"],
     "jsx": "react-jsx",
     "strict": true,
@@ -12,5 +12,5 @@
     "allowImportingTsExtensions": true,
     "esModuleInterop": true
   },
-  "include": ["index.server.ts", "index.client.ts", "client/**/*.ts", "server/**/*.ts"]
+  "include": ["index.server.ts", "index.client.ts", "client/**/*", "shared/**/*", "server/**/*.ts"]
 }

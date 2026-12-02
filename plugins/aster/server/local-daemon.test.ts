@@ -197,6 +197,50 @@ test("기다리기를 그만둔 호출(취소·시간 초과)은 같은 연결�
   }
 });
 
+test("연결 준비 도중 취소한 조회는 뒤늦게 전송되지 않고, 다른 조회는 같은 연결에서 완료된다", async () => {
+  const fixture = daemonFixture();
+  const daemon = new LocalDaemon("synthetic", fixture.create);
+  const connecting = Promise.withResolvers<void>();
+  fixture.onConnect(() => connecting.promise);
+  try {
+    const controller = new AbortController();
+    const abandoned = ask(daemon, "abandoned", controller.signal);
+    const waiting = ask(daemon, "waiting");
+    await tick();
+    assert.equal(fixture.opened[0].connects, 2);
+    controller.abort(Error("synthetic stop"));
+    await assert.rejects(abandoned, /synthetic stop/);
+    connecting.resolve();
+    await waiting;
+    assert.deepEqual(fixture.opened[0].asked, ["waiting"]);
+    await ask(daemon, "next");
+    assert.equal(fixture.creates(), 1);
+  } finally {
+    connecting.resolve();
+    daemon.close();
+  }
+});
+
+test("연결 생성 도중 플러그인을 닫으면 뒤늦게 생성된 소켓은 연결을 시작하지 않는다", async () => {
+  const fixture = daemonFixture();
+  const creating = Promise.withResolvers<void>();
+  const daemon = new LocalDaemon("synthetic", async () => {
+    await creating.promise;
+    return fixture.create();
+  });
+  try {
+    const pending = ask(daemon, "abandoned");
+    daemon.close();
+    await assert.rejects(pending, /해제/);
+    creating.resolve();
+    await tick();
+    assert.deepEqual(fixture.opened, [{ connects: 0, closes: 1, asked: [] }]);
+  } finally {
+    creating.resolve();
+    daemon.close();
+  }
+});
+
 test("쓰지 않는 연결은 정해진 시간 뒤 닫고 다음 호출에서 다시 연다", async () => {
   const fixture = daemonFixture();
   const daemon = new LocalDaemon("synthetic", fixture.create, 30);
@@ -208,6 +252,27 @@ test("쓰지 않는 연결은 정해진 시간 뒤 닫고 다음 호출에서 �
     assert.equal(fixture.opened[0].closes, 1);
     await ask(daemon, "later");
     assert.equal(fixture.creates(), 2);
+  } finally {
+    daemon.close();
+  }
+});
+
+test("취소된 RPC가 응답하지 않아도 유휴 연결은 정리된다", async () => {
+  const fixture = daemonFixture();
+  const daemon = new LocalDaemon("synthetic", fixture.create, 20);
+  const asked = Promise.withResolvers<void>();
+  fixture.onAsk(() => {
+    asked.resolve();
+    return new Promise(() => {});
+  });
+  try {
+    const controller = new AbortController();
+    const pending = ask(daemon, "abandoned", controller.signal);
+    await asked.promise;
+    controller.abort(Error("synthetic stop"));
+    await assert.rejects(pending, /synthetic stop/);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(fixture.opened[0].closes, 1);
   } finally {
     daemon.close();
   }
