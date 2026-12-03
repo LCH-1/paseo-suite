@@ -12,6 +12,8 @@
     "lint:files": "eslint --no-ignore",
     "format:files": "prettier --write",
     "test": "tsx --test tests/*.test.ts",
+    "test:ui": "npm --prefix plugins/ui/modules/tabs test && tsx --test plugins/ui/modules/hosts/tests/*.test.ts plugins/ui/modules/titles/tests/*.test.ts plugins/ui/modules/terminal/tests/*.test.tsx",
+    "test:plugins": "npm run test:ui && npm --prefix plugins/aster test && npm --prefix plugins/settings-sync test",
     "test:files": "tsx --test",
     "format": "prettier --write tools tests plugins/ui/index.client.tsx plugins/ui/index.server.ts plugins/ui/shared plugins/ui/client"
   },
