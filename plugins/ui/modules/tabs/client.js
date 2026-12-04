@@ -692,13 +692,18 @@
       return props.children(draftPresentations.get(props.tab.key));
     }
     const entry = lookup(props.tab.tabId);
-    if (!entry) return React.createElement(originalPresentation, props);
-    return React.createElement(originalPresentation, { ...props, serverId: entry.serverId, workspaceId: entry.workspaceId,
-      tab: { ...props.tab, key: entry.tabId, tabId: entry.tabId }, children(presentation) {
-        let titlePresentation = { ...presentation, isPreview: !entry.pinned };
+    const titleTarget = entry ?? (props.tab.target?.kind === "agent"
+      ? { serverId: props.serverId, workspaceId: props.workspaceId, agentId: props.tab.target.agentId }
+      : null);
+    if (!titleTarget) return React.createElement(originalPresentation, props);
+    return React.createElement(originalPresentation, {
+      ...props, serverId: titleTarget.serverId, workspaceId: titleTarget.workspaceId,
+      tab: entry ? { ...props.tab, key: entry.tabId, tabId: entry.tabId } : props.tab,
+      children(presentation) {
+        let titlePresentation = entry ? { ...presentation, isPreview: !entry.pinned } : presentation;
         if (titleSelectors && settings) {
-          const context = { ...entry, defaultLabel: presentation.label };
-          const session = sessionState[entry.serverId];
+          const context = { ...titleTarget, defaultLabel: presentation.label };
+          const session = sessionState[titleTarget.serverId];
           const sidebarLabel = titleSelectors.selectAgentTabSidebarLabel({ session, context,
             workspaceTitleSource: settings.workspaceTitleSource });
           if (sidebarLabel !== null) {
@@ -709,6 +714,7 @@
                 ...(presentation.completedAt != null ? { completedAt: presentation.completedAt } : {}) } : undefined };
           }
         }
+        if (!entry) return props.children(titlePresentation);
         if (titlePresentation.titleState === "ready") return props.children(stableAgentPresentation(props.tab.tabId, titlePresentation));
         const status = metadata.state(entry);
         const title = (typeof entry.title === "string" && entry.title) || (status.tag === "ready" ? "대화" : status.tag === "missing" ? "대화를 찾을 수 없음"
