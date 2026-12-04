@@ -3,7 +3,13 @@ import { resolveImportScope, type ImportScopeInput } from "./import-scope";
 import { readNewWorkspaceImportScope } from "./new-workspace-scope";
 import { isModuleId } from "../../../client/bundle-modules";
 
-const sheetDependencies = 26;
+const legacySheetDependencies = 26;
+const currentSheetDependencies = 27;
+
+function isSupportedSheetLayout(dependencies: unknown[]): boolean {
+  return dependencies.length === legacySheetDependencies ||
+    dependencies.length === currentSheetDependencies;
+}
 
 export function parseImportPresentationModules(source: string) {
   const modules = source.split("\n");
@@ -13,7 +19,7 @@ export function parseImportPresentationModules(source: string) {
   const signature = candidates[0].match(/},(\d+),\[([\d,]*)\]\);?$/);
   if (!signature) throw new Error("Session Import: 불러오기 모듈 계약을 확인할 수 없습니다.");
   const dependencies = signature[2].split(",").map(Number);
-  if (dependencies.length !== sheetDependencies) throw new Error("Session Import: 지원하지 않는 불러오기 모듈입니다.");
+  if (!isSupportedSheetLayout(dependencies)) throw new Error("Session Import: 지원하지 않는 불러오기 모듈입니다.");
   const owner = (symbol: string, optional = false) => {
     const candidates = modules.filter(line => {
       const exported = line.match(/^__d\(function\(([^)]*)\)/)?.[1].split(",")[5]?.trim();
@@ -38,9 +44,22 @@ function requireImportModules(ids: ImportPresentationModules, requireModule: (id
   const sessions = requireModule(ids.sessions);
   const titles = ids.titles === null ? null : requireModule(ids.titles);
   const imports = new Map<string, any>();
+  const allowMovedDependencies = ids.dependencies.length === currentSheetDependencies;
+  const dependencies = new Map<number, any>();
+  const readDependency = (index: number) => {
+    const id = ids.dependencies[index];
+    if (id === undefined) return undefined;
+    if (!dependencies.has(id)) dependencies.set(id, requireModule(id));
+    return dependencies.get(id);
+  };
   for (const [name, [index, exports]] of Object.entries(importContracts)) {
-    const module = requireModule(ids.dependencies[index]);
-    if (!module || exports.some(name => module[name] === undefined)) throw new Error(`Session Import: 불러오기 런타임 계약 불일치: ${name}`);
+    const matches = (module: any) => module != null && exports.every(key => module[key] !== undefined);
+    const preferred = readDependency(index);
+    const candidates = matches(preferred) ? [preferred] : allowMovedDependencies
+      ? [...new Set(ids.dependencies.map((_id, index) => readDependency(index)).filter(matches))]
+      : [];
+    if (candidates.length !== 1) throw new Error(`Session Import: 불러오기 런타임 계약 불일치: ${name}`);
+    const [module] = candidates;
     imports.set(name, module);
   }
   if (typeof sheet?.ImportSessionSheet !== "function" || typeof sessions?.useSessionStore?.getState !== "function" || (titles && typeof titles.selectAgentTabSidebarLabel !== "function")) throw new Error("Session Import: 불러오기 런타임을 확인할 수 없습니다.");
@@ -52,7 +71,7 @@ export function importModulesMatch(remembered: unknown, requireModule: (id: numb
   const ids = remembered as Partial<ImportPresentationModules>;
   const optional = (id: unknown) => id === undefined || isModuleId(id);
   if (!isModuleId(ids.sheet) || !isModuleId(ids.sessions) || !(ids.titles === null || isModuleId(ids.titles)) || !optional(ids.navigation) || !optional(ids.newWorkspace) ||
-    !Array.isArray(ids.dependencies) || ids.dependencies.length !== sheetDependencies || !ids.dependencies.every(isModuleId)) return false;
+    !Array.isArray(ids.dependencies) || !isSupportedSheetLayout(ids.dependencies) || !ids.dependencies.every(isModuleId)) return false;
   try {
     const { titles } = requireImportModules(ids as ImportPresentationModules, requireModule);
     return (ids.titles === null || Boolean(titles)) &&

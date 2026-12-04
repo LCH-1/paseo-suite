@@ -82,7 +82,7 @@ test("Windows 설치본은 검증된 Core의 보관 탭 연동과 사이드바 �
         "git",
         [
           "-C",
-          path.resolve(root, "../paseo-core"),
+          path.resolve(process.env.PASEO_CORE_ROOT ?? path.join(root, "../paseo-core")),
           "show",
           `${ref}:packages/app/src/${file}`,
         ],

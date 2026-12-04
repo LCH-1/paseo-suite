@@ -97,6 +97,34 @@ test("a known renderer bundle selects its module map before evaluating unrelated
   cleanup();
 });
 
+test("a native agent presentation uses the sidebar title from its own host and workspace", () => {
+  const app = harness(twoLineIds);
+  app.exports.react.createElement = (component, props) => ({ component, props });
+  app.exports.settings.useSettings = () => ({ settings: { workspaceTitleSource: "title" } });
+  const session = {};
+  app.exports.sessions.useSessionStore.getState = () => ({ sessions: { remote: session }, setAgentDetails() {} });
+  app.exports.titles.selectAgentTabSidebarLabel = (input) => {
+    assert.equal(input.session, session);
+    assert.equal(input.context.agentId, "agent");
+    assert.equal(input.context.workspaceId, "workspace");
+    return "세션 이름";
+  };
+  app.exports.titles.selectAgentTabProjectLabel = () => "프로젝트";
+  const cleanup = app.context.contribute({ addAgentTabTitleResolver() {} });
+  try {
+    const tab = { tabId: "agent_agent", key: "agent_agent", target: { kind: "agent", agentId: "agent" } };
+    const resolution = app.exports.presentation.WorkspaceTabPresentationResolver({
+      serverId: "remote", workspaceId: "workspace", tab, children: (presentation) => presentation,
+    });
+    assert.equal(resolution.props.tab, tab);
+    const title = resolution.props.children({ label: "원래 대화 제목", titleState: "ready" });
+    assert.equal(title.label, "프로젝트-세션 이름");
+    assert.equal(title.titleLines.secondaryLabel, "세션 이름");
+  } finally {
+    cleanup();
+  }
+});
+
 for (const [name, ids, client] of [
   ["original Paseo 0.12.0", originalIds, {}],
   ["Sidebar Title Sync source client", titleSyncIds, { addAgentTabTitleResolver() {} }],
@@ -181,7 +209,10 @@ test("build adds " + label + " without replacing earlier app maps", () => {
     registry: "useInstalledPlugins", newWorkspaceTabs: "newWorkspaceTabsBridge", keyboardActions: "useKeyboardActionHandler", settings: "useAppSettings",
   };
   const ids = { react: 37 };
-  const lines = ['// },37,[38] name:"workspace-layout-state" ' + marker + ' agent-tab-title-line-primary'];
+  const lines = [
+    '// name:"workspace-layout-state" ' + marker + ' agent-tab-title-line-primary',
+    '__d(function(g,r,i,a,m,e,d){e.createElement=()=>{};e.useState=()=>{};e.useSyncExternalStore=()=>{};e.version="19.1.0"},37,[]);',
+  ];
   Object.entries(exports).forEach(([name, symbol], index) => {
     ids[name] = firstModuleId + index;
     lines.push(`__d(function(g,r,i,a,m,e,d){e.${symbol}=function(){}},${ids[name]},[]);`);
@@ -375,8 +406,11 @@ test("rebuild with changed module ids keeps the running app map and adds a bundl
     hostRoutes: "parseHostWorkspaceRouteFromPathname", titles: "resolveAgentTabTitle",
     registry: "useInstalledPlugins", newWorkspaceTabs: "newWorkspaceTabsBridge", keyboardActions: "useKeyboardActionHandler", settings: "useAppSettings",
   };
-  const ids = { react: 37 };
-  const lines = ['// },37,[38] name:"workspace-layout-state" sidebar-activity-tabs agent-tab-title-line-primary'];
+  const ids = { react: 42 };
+  const lines = [
+    '// name:"workspace-layout-state" sidebar-activity-tabs agent-tab-title-line-primary',
+    '__d(function(g,r,i,a,m,e,d){e.createElement=()=>{};e.useState=()=>{};e.useSyncExternalStore=()=>{};e.version="19.2.0"},42,[]);',
+  ];
   Object.entries(exports).forEach(([name, symbol], index) => {
     ids[name] = 40000 + index;
     lines.push(`__d(function(g,r,i,a,m,e,d){e.${symbol}=function(){}},${ids[name]},[]);`);

@@ -20,11 +20,19 @@ for (const root of roots) {
   function moduleId(symbol) {
     const candidates = modules.filter((line) => hasExport(line, symbol));
     if (candidates.length !== 1) throw new Error("Ambiguous module: " + symbol);
-    const match = candidates[0].match(/},(\d+),\[[^\]]*\]\);?$/);
+    return registrationId(candidates[0], symbol);
+  }
+  function registrationId(line, symbol) {
+    const match = line.match(/},(\d+),(?:\[[^\n]*\]|\{[^\n]*\})\);?\r?$/);
     if (!match) throw new Error("Module ID missing: " + symbol);
     return Number(match[1]);
   }
-  if (!bundle.includes('},37,[38]') || !bundle.includes('name:"workspace-layout-state"')) throw new Error("Unsupported Paseo bundle");
+  if (!bundle.includes('name:"workspace-layout-state"')) throw new Error("Unsupported Paseo bundle");
+  const reactFactories = modules.filter((line) =>
+    ["createElement", "useState", "useSyncExternalStore", "version"].every((symbol) => hasExport(line, symbol))
+  );
+  if (reactFactories.length !== 1) throw new Error("Ambiguous React factory");
+  const react = registrationId(reactFactories[0], "React");
   const hasNewWorkspaceTabs = modules.some((line) => hasExport(line, "newWorkspaceTabsBridge"));
   const variant = bundle.includes("sidebar-activity-tabs") ? "sidebarActivity"
     : bundle.includes("sidebar-host-menu-terminal-directory-") ? "terminalDirectoryMenu"
@@ -46,7 +54,7 @@ for (const root of roots) {
     : bundle.includes("agent-tab-title-line-primary") ? "titleSyncTwoLine"
     : bundle.includes("addAgentTabTitleResolver") ? "titleSync" : "original";
   const previousVariantMap = maps[variant];
-  maps[variant] = { react: 37, rows: moduleId("WorkspaceDesktopTabsRow"),
+  maps[variant] = { react, rows: moduleId("WorkspaceDesktopTabsRow"),
     presentation: moduleId("WorkspaceTabPresentationResolver"), navigation: moduleId("useLastWorkspaceSelection"),
     sessions: moduleId("normalizeWorkspaceDescriptor"), layouts: moduleId("createWorkspaceLayoutStore"),
     snapshots: moduleId("normalizeAgentSnapshot"), hostRoutes: moduleId("parseHostWorkspaceRouteFromPathname") };
@@ -95,7 +103,7 @@ export default function contribute(client) {
   const preferredMap = ${JSON.stringify(Object.entries(maps).filter(([key]) => key.includes("@")).map(([key, value]) => [key.split("@")[1], value]))}.find(([hash]) => bundleHash?.startsWith(hash))?.[1];
   const candidates = typeof client?.addAgentTabTitleResolver === "function"
     ? [preferredMap, ...${JSON.stringify([...Object.keys(maps).filter((key) => key.includes("@")).reverse().map((key) => maps[key]), maps.sidebarActivity, maps.terminalDirectoryMenu, maps.noDesktopHeader, maps.trailingOverflow, maps.tabGroups, maps.tabTrailingMenu, maps.historyInteractions, maps.historyTab, maps.sessionHistory, maps.hostSortable, maps.completionAge, maps.sessionIdentity, maps.sidebarScroll, maps.sidebarReveal, maps.sidebarBulkCollapse, maps.hostProjectGroups, maps.workspaceCreateTabs, maps.titleSyncTwoLine, maps.titleSync].filter(Boolean))}].filter(Boolean)
-    : [${JSON.stringify(maps.original)}];
+    : [preferredMap, ${JSON.stringify(maps.original)}].filter(Boolean);
   let ids, modules;
   for (const candidate of candidates) {
     let loaded;

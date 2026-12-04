@@ -1107,6 +1107,7 @@ function harness(
       },
     },
     window: {
+      navigation: initial.navigation,
       addEventListener(name, listener) {
         if (!windowListeners.has(name)) windowListeners.set(name, new Set());
         windowListeners.get(name).add(listener);
@@ -2228,6 +2229,74 @@ test("사이드바 한 번 클릭으로 기존 미리보기와 새 대화를 모
     app.model.entries().map(({ agentId, pinned }) => [agentId, pinned]),
     [["agent-a", true], ["agent-b", true]],
   );
+});
+
+function clickWorkspaceB(app) {
+  const sidebar = element({ "data-testid": "sidebar-workspace-row-host:b" });
+  app.emit("click", { target: element({}, sidebar), isTrusted: true });
+}
+const routeB = "/h/host/workspace/b";
+
+test("모바일에서 먼저 준비된 레이아웃은 URL 커밋 직후 기존 탭 옆에 고정한다", () => {
+  const navigation = new EventTarget();
+  const app = harness(undefined, false, false, false, { navigation });
+  app.render(app.props("a", [row("a")]));
+  clickWorkspaceB(app);
+  app.setLayout("b", row("b").tab);
+  assert.equal(app.model.entries().length, 1);
+  app.context.location.pathname = routeB;
+  navigation.dispatchEvent(new Event("currententrychange"));
+  assert.deepEqual(app.model.entries().map(({ agentId, pinned }) => [agentId, pinned]), [
+    ["agent-a", true], ["agent-b", true],
+  ]);
+});
+
+test("느린 모바일 호스트에서도 열린 경로의 대화 레이아웃이 도착하면 한 번 고정한다", () => {
+  const app = harness();
+  app.render(app.props("a", [row("a")]));
+  clickWorkspaceB(app);
+  app.context.location.pathname = routeB;
+  app.advanceTime(12_000);
+  app.setLayout("b", row("b").tab);
+  assert.deepEqual(app.model.entries().map(({ agentId, pinned }) => [agentId, pinned]), [
+    ["agent-a", true], ["agent-b", true],
+  ]);
+});
+
+test("Navigation API 없는 브라우저에서도 같은 클릭의 라우팅과 레이아웃 순서를 수용한다", async () => {
+  const app = harness();
+  app.render(app.props("a", [row("a")]));
+  clickWorkspaceB(app);
+  app.setLayout("b", row("b").tab);
+  app.context.location.pathname = routeB;
+  await Promise.resolve();
+  assert.equal(app.model.tabPresence("host", "agent-b").isOpen, true);
+});
+
+test("느린 대화에서 다른 경로로 떠났으면 뒤늦은 레이아웃이 기존 클릭을 되살리지 않는다", () => {
+  const navigation = new EventTarget();
+  const app = harness(undefined, false, false, false, { navigation });
+  app.render(app.props("a", [row("a")]));
+  clickWorkspaceB(app);
+  app.context.location.pathname = routeB;
+  navigation.dispatchEvent(new Event("currententrychange"));
+  app.context.location.pathname = "/settings";
+  navigation.dispatchEvent(new Event("currententrychange"));
+  app.context.location.pathname = routeB;
+  app.setLayout("b", row("b").tab);
+  assert.equal(app.model.tabPresence("host", "agent-b").isOpen, false);
+});
+
+test("워크스페이스의 기존 터미널을 열면 나중에 도착한 대화를 소급 고정하지 않는다", () => {
+  const navigation = new EventTarget();
+  const app = harness(undefined, false, false, false, { navigation });
+  app.render(app.props("a", [row("a")]));
+  app.setLayout("b", { tabId: "terminal-1", target: { kind: "terminal", terminalId: "t" } });
+  clickWorkspaceB(app);
+  app.context.location.pathname = routeB;
+  navigation.dispatchEvent(new Event("currententrychange"));
+  app.setLayout("b", row("b").tab);
+  assert.equal(app.model.tabPresence("host", "agent-b").isOpen, false);
 });
 
 test("사이드바 메뉴와 다중 선택은 미리보기 고정에 영향을 주지 않는다", () => {

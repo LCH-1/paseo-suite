@@ -82,6 +82,8 @@
   let rendered = false;
   let disposed = false;
   let pinIntent = null;
+  let pinFlushQueued = false;
+  const browserNavigation = globalThis.window?.navigation;
   let cycleCursor = null;
   const pendingNativeCloses = new Set();
   const dismissPreview = model.close;
@@ -292,11 +294,10 @@
       .find(item => paneId ? item.paneId === paneId : item.isFocused !== false);
     const tab = pane ? pane.tabs.find((item) => item.tabId === pane.focusedTabId)
       : source?.tabs.find(item => item.isActive)?.tab;
-    return tab?.target?.kind === "agent" ? tab : null;
+    return tab || null;
   }
-  function pinSelected(selection, paneId, agentId) {
-    const tab = activeTarget(selection, paneId);
-    if (!tab || (agentId && tab.target.agentId !== agentId)) return false;
+  function pinSelected(selection, tab, agentId) {
+    if (tab?.target?.kind !== "agent" || (agentId && tab.target.agentId !== agentId)) return false;
     const state = sessions.getState().sessions;
     const session = state[selection.serverId];
     const agent = session?.agents.get(tab.target.agentId) || session?.agentDetails.get(tab.target.agentId);
@@ -311,13 +312,27 @@
   }
   function flushPinIntent() {
     if (!pinIntent || disposed) return;
-    if (Date.now() > pinIntent.expires) { pinIntent = null; return; }
-    const selection = currentSelection();
-    if (!selection || selection.serverId !== pinIntent.serverId
-      || (pinIntent.workspaceId && selection.workspaceId !== pinIntent.workspaceId)) return;
     const intent = pinIntent;
+    if (!intent.workspaceId && Date.now() > intent.expires) { pinIntent = null; return; }
+    const selection = currentSelection();
+    if (!selection || selection.serverId !== intent.serverId
+      || (intent.workspaceId && selection.workspaceId !== intent.workspaceId)) {
+      if (intent.workspaceId && (intent.entered || globalThis.location?.pathname !== intent.from)) pinIntent = null;
+      return;
+    }
+    if (intent.workspaceId) intent.entered = true;
     pinIntent = null;
-    if (!pinSelected(selection, null, intent.agentId)) pinIntent = intent;
+    const target = activeTarget(selection);
+    const kind = target?.target?.kind;
+    if (!intent.agentId && kind && !["agent", "new_tab", "draft"].includes(kind)) return;
+    if (!pinSelected(selection, target, intent.agentId)) pinIntent = intent;
+  }
+  function pinLayoutChanged() {
+    flushPinIntent();
+    // Without Navigation API the click can update the layout before it commits the URL.
+    if (!pinIntent || browserNavigation?.addEventListener || pinFlushQueued) return;
+    pinFlushQueued = true;
+    Promise.resolve().then(() => { pinFlushQueued = false; flushPinIntent(); });
   }
   function eventElement(event) {
     return event.target?.nodeType === 3 ? event.target.parentElement : event.target;
@@ -350,8 +365,8 @@
         const entry = model.entries().find((item) => item.serverId === selection.serverId && item.agentId === agentId);
         if (entry) model.pin(entry.key);
         else {
-          pinIntent = { serverId: selection.serverId, workspaceId: selection.workspaceId, agentId, expires: Date.now() + 2500 };
-          flushPinIntent();
+          pinIntent = { serverId: selection.serverId, workspaceId: selection.workspaceId, agentId, from: globalThis.location?.pathname };
+          pinLayoutChanged();
         }
         return;
       }
@@ -365,10 +380,12 @@
           const preview = model.preview();
           if (preview) model.pin(preview.key);
         }
-        pinIntent = { serverId, expires: Date.now() + 2500,
-          ...(id.startsWith(workspacePrefix) ? { workspaceId: id.slice(workspacePrefix.length) }
-            : { agentId: id.slice(id.startsWith(activityPrefix) ? activityPrefix.length : agentPrefix.length) }) };
-        flushPinIntent();
+        const agentId = id.startsWith(workspacePrefix) ? undefined
+          : id.slice(id.startsWith(activityPrefix) ? activityPrefix.length : agentPrefix.length);
+        const agent = agentId && (state[serverId]?.agents.get(agentId) || state[serverId]?.agentDetails.get(agentId));
+        const workspaceId = agentId ? agent?.workspaceId : id.slice(workspacePrefix.length);
+        pinIntent = { serverId, workspaceId, agentId, from: globalThis.location?.pathname, expires: Date.now() + 2500 };
+        pinLayoutChanged();
         return;
       }
     }
@@ -376,6 +393,7 @@
   function onClick(event) {
     if (event.isTrusted === false || event.defaultPrevented || event.button > 0
       || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    pinIntent = null;
     pinFromClick(event, true);
   }
   function onDraftInput(event) {
@@ -395,7 +413,7 @@
     if (nodes.some((node) => node.getAttribute("data-testid") === "workspace-setup-dialog")) return;
     const paneNode = nodes.find((node) => (node.getAttribute("data-testid") || "").startsWith("workspace-pane-"));
     const selection = currentSelection();
-    if (selection) pinSelected(selection, paneNode?.getAttribute("data-testid").slice("workspace-pane-".length));
+    if (selection) pinSelected(selection, activeTarget(selection, paneNode?.getAttribute("data-testid").slice("workspace-pane-".length)));
   }
   function visibleOverlay(node) {
     if (ancestors(node).some((item) => item.hidden || item.getAttribute("aria-hidden") === "true")) return false;
@@ -531,9 +549,10 @@
     if (typeof serverId !== "string" || !serverId || typeof agentId !== "string" || !agentId) return;
     model.forgetAgent(serverId, agentId);
   }
-  const windowEvents = [["keydown", onGlobalKey], ["pointerdown", resetCycle], ["blur", resetCycle], ["storage", onStorage], ["paseo:agent-deleted", onAgentDeleted]];
+  const windowEvents = [["keydown", onGlobalKey], ["pointerdown", resetCycle], ["blur", resetCycle], ["storage", onStorage], ["paseo:agent-deleted", onAgentDeleted], ["popstate", flushPinIntent]];
   if (globalThis.window?.addEventListener) windowEvents.forEach(([name, listener]) => window.addEventListener(name, listener, true));
-  const releaseLayout = typeof layouts.subscribe === "function" ? layouts.subscribe(flushPinIntent) : () => {};
+  browserNavigation?.addEventListener?.("currententrychange", flushPinIntent);
+  const releaseLayout = typeof layouts.subscribe === "function" ? layouts.subscribe(pinLayoutChanged) : () => {};
   function activate(entry) {
     navigation.navigateToWorkspace({ serverId: entry.serverId, workspaceId: entry.workspaceId,
       target: { kind: "agent", agentId: entry.agentId }, placement: { mode: "focused" } });
@@ -692,13 +711,18 @@
       return props.children(draftPresentations.get(props.tab.key));
     }
     const entry = lookup(props.tab.tabId);
-    if (!entry) return React.createElement(originalPresentation, props);
-    return React.createElement(originalPresentation, { ...props, serverId: entry.serverId, workspaceId: entry.workspaceId,
-      tab: { ...props.tab, key: entry.tabId, tabId: entry.tabId }, children(presentation) {
-        let titlePresentation = { ...presentation, isPreview: !entry.pinned };
+    const titleTarget = entry ?? (props.tab.target?.kind === "agent"
+      ? { serverId: props.serverId, workspaceId: props.workspaceId, agentId: props.tab.target.agentId }
+      : null);
+    if (!titleTarget) return React.createElement(originalPresentation, props);
+    return React.createElement(originalPresentation, {
+      ...props, serverId: titleTarget.serverId, workspaceId: titleTarget.workspaceId,
+      tab: entry ? { ...props.tab, key: entry.tabId, tabId: entry.tabId } : props.tab,
+      children(presentation) {
+        let titlePresentation = entry ? { ...presentation, isPreview: !entry.pinned } : presentation;
         if (titleSelectors && settings) {
-          const context = { ...entry, defaultLabel: presentation.label };
-          const session = sessionState[entry.serverId];
+          const context = { ...titleTarget, defaultLabel: presentation.label };
+          const session = sessionState[titleTarget.serverId];
           const sidebarLabel = titleSelectors.selectAgentTabSidebarLabel({ session, context,
             workspaceTitleSource: settings.workspaceTitleSource });
           if (sidebarLabel !== null) {
@@ -709,6 +733,7 @@
                 ...(presentation.completedAt != null ? { completedAt: presentation.completedAt } : {}) } : undefined };
           }
         }
+        if (!entry) return props.children(titlePresentation);
         if (titlePresentation.titleState === "ready") return props.children(stableAgentPresentation(props.tab.tabId, titlePresentation));
         const status = metadata.state(entry);
         const title = (typeof entry.title === "string" && entry.title) || (status.tag === "ready" ? "대화" : status.tag === "missing" ? "대화를 찾을 수 없음"
@@ -902,6 +927,7 @@
     entriesByAgent.clear();
     pinIntent = null;
     releaseLayout();
+    browserNavigation?.removeEventListener?.("currententrychange", flushPinIntent);
     history.dispose();
     if (globalThis.document?.removeEventListener) documentEvents.forEach(([name, listener]) => document.removeEventListener(name, listener, true));
     if (globalThis.window?.removeEventListener) windowEvents.forEach(([name, listener]) => window.removeEventListener(name, listener, true));
