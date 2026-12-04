@@ -1,0 +1,12 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": { "type": "block" },
+    "condition": {
+      "regexFilter": "^https://hnd\\.ade\\.ee/web/open-paseo\\.js([?].*)?$",
+      "initiatorDomains": ["hnd.ade.ee"],
+      "resourceTypes": ["script"]
+    }
+  }
+]

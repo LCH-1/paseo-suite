@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "Paseo 세션 열기",
+  "version": "1.0.0",
+  "description": "HND에서 Paseo 세션을 열고 해당 실행 탭을 닫습니다.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAor3l9XFBlzoGE8eq+8iQfcy70k0ra9aKxfQtc75TxxtpgVm+1efDBZuvjvgsryQhN0LDbHzSNB/QQ6rzpZY9f7AA0XiCu6ePaA7PoPDFhX+5PDEkkv7AL8jBKkpUOEu2qVClUv3YtlcQ4/Hi1Xj4x476afeaih6dTfIQvcCnOh/W1Hptavug4ABHRLadSf6TIwe/mNKPuycr0JpBrM/WY4mY2lTHnnBWYgs/qew3XSGwKK74gFzllHkw1g26Sa13YLUAwoSBAcIYWoezQc0ByHeWNaUij1vrb/xHQgRP0Muy2fIQygpiOOrSY9me4xrLhlEjI62VzjC5ng+iJzemEQIDAQAB",
+  "permissions": ["nativeMessaging", "declarativeNetRequestWithHostAccess"],
+  "host_permissions": ["https://hnd.ade.ee/*"],
+  "background": { "service_worker": "background.js" },
+  "declarative_net_request": {
+    "rule_resources": [
+      { "id": "launcher", "enabled": true, "path": "rules.json" }
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://hnd.ade.ee/open/paseo",
+        "https://hnd.ade.ee/open/paseo?*"
+      ],
+      "js": ["launcher.js"],
+      "run_at": "document_end"
+    }
+  ]
+}
