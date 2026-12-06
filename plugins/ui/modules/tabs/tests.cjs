@@ -2213,21 +2213,26 @@ test("첫 실제 composer 입력과 IME 조합에서만 해당 pane 대화를 �
   );
 });
 
-test("사이드바 한 번 클릭으로 기존 미리보기와 새 대화를 모두 유지한다", () => {
+test("사이드바 단일 클릭은 임시 탭만 교체하고 이미 고정한 탭은 남긴다", () => {
   const app = harness();
+  app.render(app.props("saved", [row("saved")]));
+  app.emit("dblclick", {
+    target: element({ "data-testid": "workspace-tab-agent_agent-saved" }),
+  });
   app.render(app.props("a", [row("a")]));
   const sidebar = element({ "data-testid": "sidebar-workspace-row-host:b" });
   app.emit("click", { target: element({}, sidebar), isTrusted: true });
-  assert.deepEqual(
-    app.model.entries().map(({ agentId, pinned }) => [agentId, pinned]),
-    [["agent-a", true]],
-  );
+  assert.equal(app.model.preview()?.agentId, "agent-a");
   app.render(app.props("b", [row("b")]));
   app.setLayout("b", row("b").tab);
   assert.deepEqual(
     app.model.entries().map(({ agentId, pinned }) => [agentId, pinned]),
-    [["agent-a", true], ["agent-b", true]],
+    [["agent-saved", true], ["agent-b", false]],
   );
+  app.emit("click", { target: element({}, sidebar), isTrusted: true });
+  assert.equal(app.model.preview()?.agentId, "agent-b");
+  app.emit("dblclick", { target: element({}, sidebar), isTrusted: true });
+  assert.equal(app.model.preview(), null);
 });
 
 test("사이드바 메뉴와 다중 선택은 미리보기 고정에 영향을 주지 않는다", () => {
@@ -2243,7 +2248,7 @@ test("사이드바 메뉴와 다중 선택은 미리보기 고정에 영향을 �
   assert.equal(app.model.entries().length, 1);
 });
 
-test("프로젝트 창은 두 사이드바 대화를 유지하고 범위 밖 대화는 열지 않는다", () => {
+test("프로젝트 창에서 임시 탭과 고정 탭을 구분하고 범위 밖 대화는 열지 않는다", () => {
   const app = harness(undefined, false, false, false, {
     projectWindow: {
       serverId: "host",
@@ -2256,6 +2261,7 @@ test("프로젝트 창은 두 사이드바 대화를 유지하고 범위 밖 대
   app.session.workspaces.set("c", { projectId: "other" });
 
   app.render(app.props("a", [row("a")]));
+  app.emit("dblclick", { target: element({ "data-testid": "workspace-tab-agent_agent-a" }) });
   const sidebar = element({ "data-testid": "sidebar-workspace-row-host:b" });
   app.emit("click", { target: element({}, sidebar), isTrusted: true });
   app.render(app.props("b", [row("b")]));
@@ -2266,7 +2272,7 @@ test("프로젝트 창은 두 사이드바 대화를 유지하고 범위 밖 대
     app.model.entries().map(({ agentId, pinned }) => [agentId, pinned]),
     [
       ["agent-a", true],
-      ["agent-b", true],
+      ["agent-b", false],
     ],
   );
 });

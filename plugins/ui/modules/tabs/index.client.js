@@ -48,7 +48,7 @@ export default function contribute(client) {
   }
   if (!modules) throw new Error("Global Workspace Tabs: unsupported Paseo module exports");
   const leaseKey = "__PASEO_GLOBAL_TABS_LEASE__";
-  const revision = "80631a0d37569e627878b98bb0d3090142d2a8483041a16d182aad3a0c01a9b3";
+  const revision = "8a8f435e22c3f6e64ca2ce1637d6d51d410b98f8cb2e63713d339fa253051d56";
   let lease = globalThis[leaseKey];
   function retain(current) {
     const owner = Symbol();
@@ -181,6 +181,70 @@ export default function contribute(client) {
       const value = snapshot.updatedAt;
       const version = value == null ? NaN : Number(new Date(value));
       return Number.isFinite(version) ? version : null;
+    }
+    function hasPlacement(snapshot, agentId) {
+      return (
+        !!snapshot &&
+        (!snapshot.id || snapshot.id === agentId) &&
+        typeof snapshot.workspaceId === "string" &&
+        snapshot.workspaceId.length > 0
+      );
+    }
+    function passesSharedPlacement(guard, workspaceId, version) {
+      if (!guard || workspaceId === guard.workspaceId) return true;
+      if (guard.observedAt !== null)
+        return version !== null && version > guard.observedAt;
+      return !guard.blocked.some(
+        (blocked) =>
+          blocked.workspaceId === workspaceId &&
+          (version === null ||
+            (blocked.observedAt !== null && version <= blocked.observedAt)),
+      );
+    }
+    // An archived provider session can be reimported with the same agent ID in another workspace.
+    // A tied disagreement has no authoritative destination yet; keep its history for the next retry.
+    function historyWorkspace(serverId, recordedWorkspaceId, agentId) {
+      const key = agentKey(serverId, agentId);
+      const saved = read(SHARED_PREFIX + "placement:" + key);
+      let latest = -Infinity;
+      let owner = recordedWorkspaceId;
+      function consider(workspaceId, version) {
+        if (!workspaceId || !Number.isFinite(version) || version < latest)
+          return;
+        if (version > latest) owner = workspaceId;
+        else if (workspaceId !== owner) owner = null;
+        latest = version;
+      }
+      consider(saved?.workspaceId, saved?.observedAt);
+      consider(ownership.get(key), ownershipVersions.get(key));
+      const watermark = observedVersions.get(key);
+      const guard = sharedOwnership.get(key);
+      const snapshots = snapshotsFor({ serverId, agentId }).filter((snapshot) =>
+        hasPlacement(snapshot, agentId),
+      );
+      for (const snapshot of snapshots) {
+        const version = snapshotVersion(snapshot);
+        if (
+          version === null ||
+          (watermark !== undefined && version < watermark)
+        )
+          continue;
+        // A known tie must not cause deletion even when the shared guard prefers one of its owners.
+        if (
+          version === latest ||
+          passesSharedPlacement(guard, snapshot.workspaceId, version)
+        )
+          consider(snapshot.workspaceId, version);
+      }
+      if (watermark !== undefined && latest < watermark) return null;
+      if (
+        latest === -Infinity &&
+        snapshots.some(
+          (snapshot) => snapshot.workspaceId !== recordedWorkspaceId,
+        )
+      )
+        return null;
+      return owner;
     }
     const closedAt = new Map(
       Array.isArray(saved?.closedAt)
@@ -493,6 +557,7 @@ export default function contribute(client) {
     return {
       entries: () => entries,
       acceptsWorkspace: accepts,
+      historyWorkspace,
       isArchived: (serverId, agentId) => archiveState({ serverId, agentId }),
       tabPresence(serverId, agentId) {
         const key = agentKey(serverId, agentId);
@@ -647,13 +712,7 @@ export default function contribute(client) {
           const guard = sharedOwnership.get(identity);
           const watermark = observedVersions.get(identity);
           const usable = candidates.filter((item) => {
-            if (
-              !item ||
-              (item.id && item.id !== entry.agentId) ||
-              typeof item.workspaceId !== "string" ||
-              !item.workspaceId.length
-            )
-              return false;
+            if (!hasPlacement(item, entry.agentId)) return false;
             const version = snapshotVersion(item);
             if (
               watermark !== undefined &&
@@ -663,16 +722,7 @@ export default function contribute(client) {
                   item.workspaceId !== entry.workspaceId))
             )
               return false;
-            if (!guard || item.workspaceId === guard.workspaceId) return true;
-            if (guard.observedAt !== null)
-              return version !== null && version > guard.observedAt;
-            return !guard.blocked.some(
-              (blocked) =>
-                blocked.workspaceId === item.workspaceId &&
-                (version === null ||
-                  (blocked.observedAt !== null &&
-                    version <= blocked.observedAt)),
-            );
+            return passesSharedPlacement(guard, item.workspaceId, version);
           });
           const agent = usable.reduce(
             (latest, item) =>
@@ -1130,38 +1180,60 @@ export default function contribute(client) {
       });
     }
     model.close = closeWithHistory;
-    function acceptsWorkspaceKey(key) {
+    function candidateFor(key, entry) {
+      if (entry?.origin !== origin || entry.tab.target.kind !== "agent") return null;
       const boundary = key.lastIndexOf(":");
-      return model.acceptsWorkspace(key.slice(0, boundary), key.slice(boundary + 1));
+      const serverId = key.slice(0, boundary), previous = key.slice(boundary + 1);
+      const workspaceId = model.historyWorkspace
+        ? model.historyWorkspace(serverId, previous, entry.tab.target.agentId)
+        : previous;
+      if (!workspaceId) return null;
+      const moved = previous !== workspaceId;
+      const accepted = model.acceptsWorkspace(serverId, workspaceId);
+      if (!accepted && (!moved || !model.acceptsWorkspace(serverId, previous) ||
+          model.acceptsWorkspace(serverId, workspaceId, true))) return null;
+      return { key, entry, serverId, workspaceId, moved, accepted };
+    }
+    function takeSelected(key, entry) {
+      const state = layouts.getState();
+      if (typeof state.takeLastClosedTab !== "function" || state.closedTabsByWorkspace[key]?.at(-1) !== entry) return false;
+      state.takeLastClosedTab(key);
+      return true;
+    }
+    function reopenMoved(workspaceKey, tab) {
+      const state = layouts.getState();
+      const tabId = state.openTab?.({ workspaceKey, target: tab.target, intent: "reveal", pin: true,
+        placement: { mode: "focused" } });
+      if (tabId && tab.state !== undefined) state.setTabState?.(workspaceKey, tabId, tab.state);
     }
     function restore() {
       if (stopped) return false;
       while (!stopped) {
         const route = pathname().match(/^\/h\/([^/]+)\/workspace\/([^/]+)/);
-        let workspaceKey = route ? decodeURIComponent(route[1]) + ":" + decodeURIComponent(route[2]) : null;
+        const routeKey = route ? decodeURIComponent(route[1]) + ":" + decodeURIComponent(route[2]) : null;
         const histories = layouts.getState().closedTabsByWorkspace;
-        const routeEntry = workspaceKey ? histories[workspaceKey]?.at(-1) : null;
-        let selected = routeEntry?.origin === origin && !acceptsWorkspaceKey(workspaceKey) ? null : routeEntry;
+        const routeEntry = routeKey ? histories[routeKey]?.at(-1) : null;
+        let selected = routeEntry?.origin === origin ? candidateFor(routeKey, routeEntry)
+          : routeEntry ? { entry: routeEntry } : null;
         for (const [key, entries] of Object.entries(histories)) {
           const candidate = entries.at(-1);
-          if (candidate?.origin === origin && (!selected || (candidate.sequence ?? 0) > (selected.sequence ?? 0)) && acceptsWorkspaceKey(key)) {
-            workspaceKey = key; selected = candidate;
-          }
+          if (key === routeKey || !candidate || (selected && (candidate.sequence ?? 0) <= (selected.entry.sequence ?? 0))) continue;
+          selected = candidateFor(key, candidate) ?? selected;
         }
         // The pane fallback pops the current workspace's record unconditionally.
         // Keep ours available until a reconnect restores the project catalog.
         if (!selected) return routeEntry?.origin === origin;
-        if (!workspaceKey || selected.origin !== origin || selected.tab.target.kind !== "agent") return false;
-        const boundary = workspaceKey.lastIndexOf(":");
-        const serverId = workspaceKey.slice(0, boundary), workspaceId = workspaceKey.slice(boundary + 1);
-        if (model.retainAt(serverId, workspaceId, selected.tab, selected.position) === null) {
-          const state = layouts.getState();
-          if (typeof state.takeLastClosedTab !== "function" || state.closedTabsByWorkspace[workspaceKey]?.at(-1) !== selected) return false;
-          state.takeLastClosedTab(workspaceKey);
+        const { key, entry, serverId, workspaceId, moved, accepted } = selected;
+        if (entry.origin !== origin) return false;
+        if (moved && !takeSelected(key, entry)) return false;
+        if (!accepted) continue;
+        if (model.retainAt(serverId, workspaceId, entry.tab, entry.position) === null) {
+          if (!moved && !takeSelected(key, entry)) return false;
           continue;
         }
-        reopen({ workspaceKey, createTerminal: terminal });
-        navigate({ serverId, workspaceId, target: selected.tab.target, placement: { mode: "focused" } });
+        if (moved) reopenMoved(serverId + ":" + workspaceId, entry.tab);
+        else reopen({ workspaceKey: key, createTerminal: terminal });
+        navigate({ serverId, workspaceId, target: entry.tab.target, placement: { mode: "focused" } });
         return true;
       }
       return false;
@@ -1511,7 +1583,8 @@ export default function contribute(client) {
       && (node.tagName === "BUTTON" || node.getAttribute("role") === "button"
         || node.tagName === "INPUT" || node.tagName === "TEXTAREA" || node.isContentEditable));
   }
-  function pinFromClick(event, sidebarOnly = false) {
+  function onDoubleClick(event) {
+    if (!isPrimaryClick(event)) return;
     const element = eventElement(event);
     const nodes = ancestors(element);
     const state = sessions.getState().sessions;
@@ -1519,11 +1592,11 @@ export default function contribute(client) {
     for (const node of nodes) {
       const id = node.getAttribute("data-testid") || "";
       const draft = virtualTabs.get(id.slice("workspace-tab-".length));
-      if (!sidebarOnly && id.startsWith("workspace-tab-" + draftPrefix) && draft) {
+      if (id.startsWith("workspace-tab-" + draftPrefix) && draft) {
         if (!actionInside(element, node)) pinDraft(draft.draftId);
         return;
       }
-      if (!sidebarOnly && id.startsWith("workspace-tab-agent_")) {
+      if (id.startsWith("workspace-tab-agent_")) {
         if (!selection || actionInside(element, node)) return;
         const agentId = id.slice("workspace-tab-agent_".length);
         const entry = model.entries().find((item) => item.serverId === selection.serverId && item.agentId === agentId);
@@ -1540,10 +1613,6 @@ export default function contribute(client) {
         const activityPrefix = "sidebar-activity-session-" + serverId + "-";
         if (!id.startsWith(workspacePrefix) && !id.startsWith(agentPrefix) && !id.startsWith(activityPrefix)) continue;
         if (actionInside(element, node)) return;
-        if (sidebarOnly) {
-          const preview = model.preview();
-          if (preview) model.pin(preview.key);
-        }
         pinIntent = { serverId, expires: Date.now() + 2500,
           ...(id.startsWith(workspacePrefix) ? { workspaceId: id.slice(workspacePrefix.length) }
             : { agentId: id.slice(id.startsWith(activityPrefix) ? activityPrefix.length : agentPrefix.length) }) };
@@ -1552,10 +1621,12 @@ export default function contribute(client) {
       }
     }
   }
+  function isPrimaryClick(event) {
+    return event.isTrusted !== false && !event.defaultPrevented && !(event.button > 0)
+      && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+  }
   function onClick(event) {
-    if (event.isTrusted === false || event.defaultPrevented || event.button > 0
-      || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    pinFromClick(event, true);
+    if (isPrimaryClick(event)) pinIntent = null;
   }
   function onDraftInput(event) {
     if (event.isTrusted === false) return;
@@ -1695,7 +1766,7 @@ export default function contribute(client) {
     else if (target.draft) activateVirtual(target.draft);
     else source.onNavigateTab(target.tab.tabId);
   }
-  const documentEvents = [["click", onClick], ["dblclick", pinFromClick], ["input", onDraftInput],
+  const documentEvents = [["click", onClick], ["dblclick", onDoubleClick], ["input", onDraftInput],
     ["compositionupdate", onDraftInput], ["compositionend", onDraftInput]];
   if (globalThis.document?.addEventListener) documentEvents.forEach(([name, listener]) => document.addEventListener(name, listener, true));
   function onStorage(event) {
