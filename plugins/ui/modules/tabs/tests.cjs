@@ -2214,59 +2214,64 @@ test("첫 실제 composer 입력과 IME 조합에서만 해당 pane 대화를 �
   );
 });
 
-test("사이드바 한 번 클릭으로 기존 미리보기와 새 대화를 모두 유지한다", () => {
+test("사이드바 단일 클릭은 임시 탭만 교체하고 이미 고정한 탭은 남긴다", () => {
   const app = harness();
+  app.render(app.props("saved", [row("saved")]));
+  app.emit("dblclick", {
+    target: element({ "data-testid": "workspace-tab-agent_agent-saved" }),
+  });
   app.render(app.props("a", [row("a")]));
   const sidebar = element({ "data-testid": "sidebar-workspace-row-host:b" });
   app.emit("click", { target: element({}, sidebar), isTrusted: true });
-  assert.deepEqual(
-    app.model.entries().map(({ agentId, pinned }) => [agentId, pinned]),
-    [["agent-a", true]],
-  );
+  assert.equal(app.model.preview()?.agentId, "agent-a");
   app.render(app.props("b", [row("b")]));
   app.setLayout("b", row("b").tab);
   assert.deepEqual(
     app.model.entries().map(({ agentId, pinned }) => [agentId, pinned]),
-    [["agent-a", true], ["agent-b", true]],
+    [["agent-saved", true], ["agent-b", false]],
   );
+  app.emit("click", { target: element({}, sidebar), isTrusted: true });
+  assert.equal(app.model.preview()?.agentId, "agent-b");
+  app.emit("dblclick", { target: element({}, sidebar), isTrusted: true });
+  assert.equal(app.model.preview(), null);
 });
 
-function clickWorkspaceB(app) {
+function doubleClickWorkspaceB(app) {
   const sidebar = element({ "data-testid": "sidebar-workspace-row-host:b" });
-  app.emit("click", { target: element({}, sidebar), isTrusted: true });
+  app.emit("dblclick", { target: element({}, sidebar), isTrusted: true });
 }
 const routeB = "/h/host/workspace/b";
 
-test("모바일에서 먼저 준비된 레이아웃은 URL 커밋 직후 기존 탭 옆에 고정한다", () => {
+test("모바일에서 먼저 준비된 레이아웃은 URL 커밋 직후 더블클릭한 대화를 고정한다", () => {
   const navigation = new EventTarget();
   const app = harness(undefined, false, false, false, { navigation });
   app.render(app.props("a", [row("a")]));
-  clickWorkspaceB(app);
+  doubleClickWorkspaceB(app);
   app.setLayout("b", row("b").tab);
   assert.equal(app.model.entries().length, 1);
   app.context.location.pathname = routeB;
   navigation.dispatchEvent(new Event("currententrychange"));
   assert.deepEqual(app.model.entries().map(({ agentId, pinned }) => [agentId, pinned]), [
-    ["agent-a", true], ["agent-b", true],
+    ["agent-b", true],
   ]);
 });
 
 test("느린 모바일 호스트에서도 열린 경로의 대화 레이아웃이 도착하면 한 번 고정한다", () => {
   const app = harness();
   app.render(app.props("a", [row("a")]));
-  clickWorkspaceB(app);
+  doubleClickWorkspaceB(app);
   app.context.location.pathname = routeB;
   app.advanceTime(12_000);
   app.setLayout("b", row("b").tab);
   assert.deepEqual(app.model.entries().map(({ agentId, pinned }) => [agentId, pinned]), [
-    ["agent-a", true], ["agent-b", true],
+    ["agent-b", true],
   ]);
 });
 
 test("Navigation API 없는 브라우저에서도 같은 클릭의 라우팅과 레이아웃 순서를 수용한다", async () => {
   const app = harness();
   app.render(app.props("a", [row("a")]));
-  clickWorkspaceB(app);
+  doubleClickWorkspaceB(app);
   app.setLayout("b", row("b").tab);
   app.context.location.pathname = routeB;
   await Promise.resolve();
@@ -2277,7 +2282,7 @@ test("느린 대화에서 다른 경로로 떠났으면 뒤늦은 레이아웃�
   const navigation = new EventTarget();
   const app = harness(undefined, false, false, false, { navigation });
   app.render(app.props("a", [row("a")]));
-  clickWorkspaceB(app);
+  doubleClickWorkspaceB(app);
   app.context.location.pathname = routeB;
   navigation.dispatchEvent(new Event("currententrychange"));
   app.context.location.pathname = "/settings";
@@ -2292,7 +2297,7 @@ test("워크스페이스의 기존 터미널을 열면 나중에 도착한 대�
   const app = harness(undefined, false, false, false, { navigation });
   app.render(app.props("a", [row("a")]));
   app.setLayout("b", { tabId: "terminal-1", target: { kind: "terminal", terminalId: "t" } });
-  clickWorkspaceB(app);
+  doubleClickWorkspaceB(app);
   app.context.location.pathname = routeB;
   navigation.dispatchEvent(new Event("currententrychange"));
   app.setLayout("b", row("b").tab);
@@ -2312,7 +2317,7 @@ test("사이드바 메뉴와 다중 선택은 미리보기 고정에 영향을 �
   assert.equal(app.model.entries().length, 1);
 });
 
-test("프로젝트 창은 두 사이드바 대화를 유지하고 범위 밖 대화는 열지 않는다", () => {
+test("프로젝트 창에서 임시 탭과 고정 탭을 구분하고 범위 밖 대화는 열지 않는다", () => {
   const app = harness(undefined, false, false, false, {
     projectWindow: {
       serverId: "host",
@@ -2325,6 +2330,7 @@ test("프로젝트 창은 두 사이드바 대화를 유지하고 범위 밖 대
   app.session.workspaces.set("c", { projectId: "other" });
 
   app.render(app.props("a", [row("a")]));
+  app.emit("dblclick", { target: element({ "data-testid": "workspace-tab-agent_agent-a" }) });
   const sidebar = element({ "data-testid": "sidebar-workspace-row-host:b" });
   app.emit("click", { target: element({}, sidebar), isTrusted: true });
   app.render(app.props("b", [row("b")]));
@@ -2335,7 +2341,7 @@ test("프로젝트 창은 두 사이드바 대화를 유지하고 범위 밖 대
     app.model.entries().map(({ agentId, pinned }) => [agentId, pinned]),
     [
       ["agent-a", true],
-      ["agent-b", true],
+      ["agent-b", false],
     ],
   );
 });

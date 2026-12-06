@@ -48,7 +48,7 @@ export default function contribute(client) {
   }
   if (!modules) throw new Error("Global Workspace Tabs: unsupported Paseo module exports");
   const leaseKey = "__PASEO_GLOBAL_TABS_LEASE__";
-  const revision = "fe88b8e1354eda3badf1d2ae400d97055cac64ea313227f11bef4e415e27dc90";
+  const revision = "987639cb12e5f13f29639531a68de9865141600b7d541cefef946974504df04e";
   let lease = globalThis[leaseKey];
   function retain(current) {
     const owner = Symbol();
@@ -1598,7 +1598,8 @@ export default function contribute(client) {
       && (node.tagName === "BUTTON" || node.getAttribute("role") === "button"
         || node.tagName === "INPUT" || node.tagName === "TEXTAREA" || node.isContentEditable));
   }
-  function pinFromClick(event, sidebarOnly = false) {
+  function onDoubleClick(event) {
+    if (!isPrimaryClick(event)) return;
     const element = eventElement(event);
     const nodes = ancestors(element);
     const state = sessions.getState().sessions;
@@ -1606,11 +1607,11 @@ export default function contribute(client) {
     for (const node of nodes) {
       const id = node.getAttribute("data-testid") || "";
       const draft = virtualTabs.get(id.slice("workspace-tab-".length));
-      if (!sidebarOnly && id.startsWith("workspace-tab-" + draftPrefix) && draft) {
+      if (id.startsWith("workspace-tab-" + draftPrefix) && draft) {
         if (!actionInside(element, node)) pinDraft(draft.draftId);
         return;
       }
-      if (!sidebarOnly && id.startsWith("workspace-tab-agent_")) {
+      if (id.startsWith("workspace-tab-agent_")) {
         if (!selection || actionInside(element, node)) return;
         const agentId = id.slice("workspace-tab-agent_".length);
         const entry = model.entries().find((item) => item.serverId === selection.serverId && item.agentId === agentId);
@@ -1627,10 +1628,6 @@ export default function contribute(client) {
         const activityPrefix = "sidebar-activity-session-" + serverId + "-";
         if (!id.startsWith(workspacePrefix) && !id.startsWith(agentPrefix) && !id.startsWith(activityPrefix)) continue;
         if (actionInside(element, node)) return;
-        if (sidebarOnly) {
-          const preview = model.preview();
-          if (preview) model.pin(preview.key);
-        }
         const agentId = id.startsWith(workspacePrefix) ? undefined
           : id.slice(id.startsWith(activityPrefix) ? activityPrefix.length : agentPrefix.length);
         const agent = agentId && (state[serverId]?.agents.get(agentId) || state[serverId]?.agentDetails.get(agentId));
@@ -1641,11 +1638,12 @@ export default function contribute(client) {
       }
     }
   }
+  function isPrimaryClick(event) {
+    return event.isTrusted !== false && !event.defaultPrevented && !(event.button > 0)
+      && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+  }
   function onClick(event) {
-    if (event.isTrusted === false || event.defaultPrevented || event.button > 0
-      || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    pinIntent = null;
-    pinFromClick(event, true);
+    if (isPrimaryClick(event)) pinIntent = null;
   }
   function onDraftInput(event) {
     if (event.isTrusted === false) return;
@@ -1785,7 +1783,7 @@ export default function contribute(client) {
     else if (target.draft) activateVirtual(target.draft);
     else source.onNavigateTab(target.tab.tabId);
   }
-  const documentEvents = [["click", onClick], ["dblclick", pinFromClick], ["input", onDraftInput],
+  const documentEvents = [["click", onClick], ["dblclick", onDoubleClick], ["input", onDraftInput],
     ["compositionupdate", onDraftInput], ["compositionend", onDraftInput]];
   if (globalThis.document?.addEventListener) documentEvents.forEach(([name, listener]) => document.addEventListener(name, listener, true));
   function onStorage(event) {
