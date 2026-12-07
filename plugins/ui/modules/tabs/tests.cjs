@@ -860,6 +860,7 @@ function harness(
   const popovers = [];
   const bridgeListeners = new Set();
   const externalStores = [];
+  const sessionListeners = new Set();
   const dispatcher = createKeyboardActionDispatcher();
   const keyboardRegistrations = [];
   dispatcher.registerHandler({
@@ -968,7 +969,9 @@ function harness(
     createElement: (component, props) => ({ component, props }),
     useSyncExternalStore(subscribe, read) {
       externalStores.push({ subscribe, read });
-      return read();
+      return initial.useRealExternalStore
+        ? initial.useRealExternalStore(subscribe, read, read)
+        : read();
     },
     useState: (initial) => [initial, () => {}],
     useEffect: (callback) => effects.push(callback),
@@ -1006,7 +1009,10 @@ function harness(
         (selector) => selector({ sessions: sessionMap }),
         {
           getState: () => ({ sessions: sessionMap }),
-          subscribe: () => () => {},
+          subscribe(listener) {
+            sessionListeners.add(listener);
+            return () => sessionListeners.delete(listener);
+          },
         },
       ),
     },
@@ -1213,6 +1219,7 @@ function harness(
     externalStores,
     replaceSessionMap(next) {
       sessionMap = next;
+      sessionListeners.forEach((listener) => listener());
     },
     model: context.__PASEO_GLOBAL_TABS__.model,
     documentListeners,
@@ -1658,6 +1665,49 @@ test("탭 표시를 부모 상태에 반영해도 React 갱신이 반복되지 �
   }
 });
 
+test("열린 상단 탭과 창 제목은 상위 화면을 다시 렌더링하지 않아도 이름을 즉시 갱신한다", async () => {
+  const React = require("react");
+  const { create, act } = require("react-test-renderer");
+  const previousActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const options = {};
+  const app = harness(undefined, false, true, false, options);
+  app.session.workspaces.set("a", { name: "Before", projectName: "SCL" });
+  const props = app.props("a", [row("a")]);
+  app.render(props);
+  const syntheticTab = app.render(props).tabs[0].tab;
+  options.useRealExternalStore = React.useSyncExternalStore;
+  function Surface({ tab }) {
+    const resolved = app.presentation.WorkspaceTabPresentationResolver({
+      tab, serverId: "host", workspaceId: "a", children: (value) => value.label,
+    });
+    return React.createElement("span", null, resolved.props.children({
+      label: "Conversation", titleState: "ready",
+    }));
+  }
+  let view;
+  try {
+    await act(async () => {
+      view = create(React.createElement("div", null,
+        React.createElement(Surface, { tab: syntheticTab }),
+        React.createElement(Surface, { tab: row("a").tab }),
+      ));
+    });
+    const labels = () => view.root.findAllByType("span").map((node) => node.children[0]);
+    assert.deepEqual(labels(), ["SCL-Before", "SCL-Before"]);
+    await act(async () => {
+      const workspaces = new Map(app.session.workspaces);
+      workspaces.set("a", { name: "After", projectName: "SCL" });
+      app.replaceSessionMap({ host: { ...app.session, workspaces } });
+    });
+    assert.deepEqual(labels(), ["SCL-After", "SCL-After"]);
+  } finally {
+    await act(async () => view?.unmount());
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
+    app.context.__PASEO_GLOBAL_TABS__.dispose();
+  }
+});
+
 test("metadata-only 탭 snapshot은 원 세션의 스트림·클라이언트 참조를 보관하지 않는다", () => {
   const app = harness();
   const payload = new Uint8Array(1024 * 1024);
@@ -2088,8 +2138,11 @@ test("다른 호스트의 같은 workspace ID와 metadata 미확정 제목을 �
     "Remote-Remote name",
   );
   app.sessionMap.remote.workspaces.clear();
+  const fallback = app.presentation.WorkspaceTabPresentationResolver({
+    tab: rendered.tabs[0].tab, children: (value) => value,
+  });
   assert.equal(
-    element.props.children({ label: "Saved", titleState: "ready" }).label,
+    fallback.props.children({ label: "Saved", titleState: "ready" }).label,
     "Saved",
   );
 });
