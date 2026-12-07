@@ -691,11 +691,26 @@
     React.useSyncExternalStore(metadata.subscribe, metadata.revision, metadata.revision);
     React.useSyncExternalStore(model.subscribe, model.revision, model.revision);
     React.useSyncExternalStore(subscribeProjection, () => projectionRevision, () => projectionRevision);
-    // The collection owns the session subscription. Individual presentations
-    // read its latest snapshot without adding a hot-store listener per tab.
-    const sessionState = sessions.getState().sessions;
     const settings = useSettings ? useSettings().settings : null;
     const draft = lookupVirtual(props.tab.tabId);
+    const entry = draft ? null : lookup(props.tab.tabId);
+    const titleTarget = draft ? null : entry ?? (props.tab.target?.kind === "agent"
+      ? { serverId: props.serverId, workspaceId: props.workspaceId, agentId: props.tab.target.agentId }
+      : null);
+    const readSidebarLabel = () => titleTarget && titleSelectors && settings
+      ? titleSelectors.selectAgentTabSidebarLabel({
+        session: sessions.getState().sessions[titleTarget.serverId],
+        context: titleTarget,
+        workspaceTitleSource: settings.workspaceTitleSource,
+      })
+      : null;
+    const readProjectLabel = () => titleTarget && titleSelectors && settings
+      ? titleSelectors.selectAgentTabProjectLabel({
+        session: sessions.getState().sessions[titleTarget.serverId], context: titleTarget,
+      })
+      : null;
+    const sidebarLabel = React.useSyncExternalStore(sessions.subscribe, readSidebarLabel, readSidebarLabel);
+    const projectLabel = React.useSyncExternalStore(sessions.subscribe, readProjectLabel, readProjectLabel);
     if (draft) {
       if (draft.target) return React.createElement(originalPresentation, { ...props, serverId: draft.serverId,
         workspaceId: draft.workspaceId, tab: { ...props.tab, key: draft.tabId, tabId: draft.tabId } });
@@ -708,28 +723,17 @@
       }
       return props.children(draftPresentations.get(props.tab.key));
     }
-    const entry = lookup(props.tab.tabId);
-    const titleTarget = entry ?? (props.tab.target?.kind === "agent"
-      ? { serverId: props.serverId, workspaceId: props.workspaceId, agentId: props.tab.target.agentId }
-      : null);
     if (!titleTarget) return React.createElement(originalPresentation, props);
     return React.createElement(originalPresentation, {
       ...props, serverId: titleTarget.serverId, workspaceId: titleTarget.workspaceId,
       tab: entry ? { ...props.tab, key: entry.tabId, tabId: entry.tabId } : props.tab,
       children(presentation) {
         let titlePresentation = entry ? { ...presentation, isPreview: !entry.pinned } : presentation;
-        if (titleSelectors && settings) {
-          const context = { ...titleTarget, defaultLabel: presentation.label };
-          const session = sessionState[titleTarget.serverId];
-          const sidebarLabel = titleSelectors.selectAgentTabSidebarLabel({ session, context,
-            workspaceTitleSource: settings.workspaceTitleSource });
-          if (sidebarLabel !== null) {
-            const projectLabel = titleSelectors.selectAgentTabProjectLabel({ session, context });
-            const label = projectLabel ? projectLabel + "-" + sidebarLabel : sidebarLabel;
-            titlePresentation = { ...titlePresentation, label, tooltip: label, titleState: "ready",
-              titleLines: projectLabel ? { primaryLabel: projectLabel, secondaryLabel: sidebarLabel,
-                ...(presentation.completedAt != null ? { completedAt: presentation.completedAt } : {}) } : undefined };
-          }
+        if (sidebarLabel !== null) {
+          const label = projectLabel ? projectLabel + "-" + sidebarLabel : sidebarLabel;
+          titlePresentation = { ...titlePresentation, label, tooltip: label, titleState: "ready",
+            titleLines: projectLabel ? { primaryLabel: projectLabel, secondaryLabel: sidebarLabel,
+              ...(presentation.completedAt != null ? { completedAt: presentation.completedAt } : {}) } : undefined };
         }
         if (!entry) return props.children(titlePresentation);
         if (titlePresentation.titleState === "ready") return props.children(stableAgentPresentation(props.tab.tabId, titlePresentation));

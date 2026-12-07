@@ -20,7 +20,7 @@ function harness(ids, invalidPath, missingModule = false, contribution = source,
   const originalPresentation = () => {};
   const createSnapshot = { entries: [], activeDraftId: null, completions: [] };
   const exports = {
-    react: { createElement() {}, useState() {}, useEffect() {}, useSyncExternalStore() {} },
+    react: { createElement() {}, useState() {}, useEffect() {}, useSyncExternalStore(_subscribe, read) { return read(); } },
     rows: { WorkspaceDesktopTabsRow: originalRow },
     presentation: { WorkspaceTabPresentationResolver: originalPresentation },
     navigation: { navigateToWorkspace() {}, useLastWorkspaceSelection() {}, getLastWorkspaceSelection() {} },
