@@ -38,9 +38,27 @@ internal static class HttpsLinkRouter
             : null;
     }
 
-    private static ProcessStartInfo GetChromeStartInfo(string address)
+    internal static string GetBrowserExecutableName(string browserId)
     {
-        using (var key = Registry.ClassesRoot.OpenSubKey(@"ChromeHTML\shell\open\command"))
+        switch (browserId)
+        {
+            case "ChromeHTML": return "chrome.exe";
+            case "MSEdgeHTM": return "msedge.exe";
+            default: return null;
+        }
+    }
+
+    private static ProcessStartInfo GetBrowserStartInfo(string address)
+    {
+        string browserId;
+        using (var settings = Registry.CurrentUser.OpenSubKey(@"Software\PaseoSuite\SessionLinks"))
+            browserId = settings == null ? null : settings.GetValue("BrowserProgId") as string;
+
+        var executableName = GetBrowserExecutableName(browserId);
+        if (executableName == null)
+            return null;
+
+        using (var key = Registry.ClassesRoot.OpenSubKey(browserId + @"\shell\open\command"))
         {
             var command = key == null ? null : key.GetValue(null) as string;
             var end = command != null && command.StartsWith("\"") ? command.IndexOf('"', 1) : -1;
@@ -49,11 +67,11 @@ internal static class HttpsLinkRouter
 
             var browser = command.Substring(1, end - 1);
             if (!Path.IsPathRooted(browser) ||
-                !String.Equals(Path.GetFileName(browser), "chrome.exe", StringComparison.OrdinalIgnoreCase) ||
+                !String.Equals(Path.GetFileName(browser), executableName, StringComparison.OrdinalIgnoreCase) ||
                 !File.Exists(browser))
                 return null;
 
-            // Chrome's own URL association treats the rest of this command line as one URL.
+            // Both browsers' URL associations treat the rest of this command line as one URL.
             return new ProcessStartInfo(browser, "--single-argument " + address)
             {
                 UseShellExecute = false,
@@ -88,10 +106,10 @@ internal static class HttpsLinkRouter
         if (session != null && TryOpen(new ProcessStartInfo(session) { UseShellExecute = true }))
             return 0;
 
-        if (TryOpen(GetChromeStartInfo(address)))
+        if (TryOpen(GetBrowserStartInfo(address)))
             return 0;
 
-        MessageBox.Show("Chrome을 열 수 없습니다. Windows 기본 앱에서 HTTPS 연결을 확인하세요.", "Paseo 세션 링크");
+        MessageBox.Show("브라우저를 열 수 없습니다. Windows 기본 앱에서 HTTPS 연결을 확인하세요.", "Paseo 세션 링크");
         return 2;
     }
 }

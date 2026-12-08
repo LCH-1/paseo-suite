@@ -2,7 +2,8 @@ $ErrorActionPreference = 'Stop'
 
 $appName = 'Paseo Session Links'
 $progId = 'PaseoSuite.SessionLink.Https'
-$capabilities = 'Software\PaseoSuite\SessionLinks\Capabilities'
+$settings = 'Software\PaseoSuite\SessionLinks'
+$capabilities = "$settings\Capabilities"
 $program = Join-Path $env:LOCALAPPDATA 'Programs/Paseo-Session-Link'
 $executable = Join-Path $program 'HttpsLinkRouter.exe'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
@@ -10,14 +11,26 @@ $choicePath = 'HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociatio
 $chosen = Get-ItemPropertyValue -LiteralPath $choicePath -Name 'ProgId'
 $user = [Microsoft.Win32.Registry]::CurrentUser
 
-if ($chosen -notin @('ChromeHTML', $progId)) {
-    throw 'Installation requires Google Chrome as the current HTTPS browser.'
+$browserId = $chosen
+if ($chosen -eq $progId) {
+    $oldSettings = $user.OpenSubKey($settings)
+    try {
+        $browserId = if ($oldSettings) { $oldSettings.GetValue('BrowserProgId', 'ChromeHTML') } else { 'ChromeHTML' }
+    } finally {
+        if ($oldSettings) { $oldSettings.Dispose() }
+    }
 }
 
-$chromeKey = Get-Item -LiteralPath 'Registry::HKEY_CLASSES_ROOT\ChromeHTML\shell\open\command'
-$chrome = [regex]::Match($chromeKey.GetValue(''), '^"([^"]+)"').Groups[1].Value
-if ((Split-Path -Leaf $chrome) -ne 'chrome.exe' -or !(Test-Path -LiteralPath $chrome -PathType Leaf)) {
-    throw 'The Google Chrome HTTPS executable could not be verified.'
+$browserNames = @{ ChromeHTML = 'chrome.exe'; MSEdgeHTM = 'msedge.exe' }
+if (!$browserId -or !$browserNames.ContainsKey($browserId)) {
+    throw 'Installation requires Google Chrome or Microsoft Edge as the current HTTPS browser.'
+}
+$browserKey = Get-Item -LiteralPath "Registry::HKEY_CLASSES_ROOT\$browserId\shell\open\command"
+$browserCommand = $browserKey.GetValue('')
+$browser = [regex]::Match($browserCommand, '^"([^"]+)"').Groups[1].Value
+if (!$browser -or (Split-Path -Leaf $browser) -ne $browserNames[$browserId] -or
+    !(Test-Path -LiteralPath $browser -PathType Leaf) -or $browserCommand -notmatch '--single-argument') {
+    throw 'The HTTPS browser command could not be verified.'
 }
 
 $protocol = 'Registry::HKEY_CLASSES_ROOT\paseo\shell\open\command'
@@ -55,8 +68,9 @@ function Set-RegistrationValue($path, $name, $value) {
 Set-RegistrationValue "Software\Classes\$progId" '' $appName
 Set-RegistrationValue "Software\Classes\$progId" 'URL Protocol' ''
 Set-RegistrationValue $commandKey '' $openCommand
+Set-RegistrationValue $settings 'BrowserProgId' $browserId
 Set-RegistrationValue $capabilities 'ApplicationName' $appName
-Set-RegistrationValue $capabilities 'ApplicationDescription' 'Open Paseo session links in Paseo and other HTTPS links in Google Chrome.'
+Set-RegistrationValue $capabilities 'ApplicationDescription' 'Open Paseo session links in Paseo and other HTTPS links in the browser.'
 Set-RegistrationValue "$capabilities\URLAssociations" 'https' $progId
 Set-RegistrationValue 'Software\RegisteredApplications' $appName $capabilities
 
@@ -65,5 +79,6 @@ $settingsUri = 'ms-settings:defaultapps?registeredAppUser=' + [uri]::EscapeDataS
     Executable = $executable
     Name = $appName
     Settings = $settingsUri
+    BrowserProgId = $browserId
     CurrentHttps = Get-ItemPropertyValue -LiteralPath $choicePath -Name 'ProgId'
 }

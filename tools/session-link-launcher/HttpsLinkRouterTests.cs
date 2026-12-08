@@ -26,7 +26,10 @@ internal static class HttpsLinkRouterTests
         Check(HttpsLinkRouter.GetSessionTarget(address + "&agentId=elsewhere"), null);
         Check(HttpsLinkRouter.GetSessionTarget(address.Replace("agent-1", "%2E%2E")), null);
         Check(HttpsLinkRouter.GetSessionTarget("https://hnd.ade.ee/open/paseo"), null);
-        Console.WriteLine("17 HTTPS routing cases passed.");
+        Check(HttpsLinkRouter.GetBrowserExecutableName("ChromeHTML"), "chrome.exe");
+        Check(HttpsLinkRouter.GetBrowserExecutableName("MSEdgeHTM"), "msedge.exe");
+        Check(HttpsLinkRouter.GetBrowserExecutableName("OtherBrowser"), null);
+        Console.WriteLine("20 HTTPS routing cases passed.");
     }
 
     private static void Check(string actual, string expected)
