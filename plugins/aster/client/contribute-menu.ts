@@ -11,6 +11,7 @@ interface MenuLease {
   retry?(): void;
   dispose(): void;
 }
+const menuVersion = 15;
 
 export function contributeMenu() {
   const runtime = globalThis as typeof globalThis & {
@@ -30,7 +31,7 @@ export function contributeMenu() {
     }
   }
   const legacy =
-    runtime[key] && (runtime[key]?.version ?? 0) < 14
+    runtime[key] && (runtime[key]?.version ?? 0) < menuVersion
       ? runtime[key]
       : undefined;
   const disposeLegacy = legacy?.dispose.bind(legacy);
@@ -43,7 +44,7 @@ export function contributeMenu() {
     const requireModule = runtime.__r;
     let restore: (() => void) | undefined;
     const lease: MenuLease = {
-      version: 14,
+      version: menuVersion,
       owners: 0,
       ready: Promise.resolve(),
       retry() {

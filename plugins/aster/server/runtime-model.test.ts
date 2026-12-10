@@ -38,6 +38,78 @@ test("CLI가 명시한 세부 버전만 복구하고 설정·다른 실행 모�
     assert.equal(exactRuntimeModel(a), null);
 });
 
+test("세션 알림이 반복되면 이미 확인한 호스트는 건너뛰고 교체된 에이전트 목록만 다시 검사한다", () => {
+  let localReads = 0;
+  const local = {
+    ...agent("claude-fable-5-2"),
+    get provider() {
+      localReads++;
+      return "claude";
+    },
+  };
+  let remoteReads = 0;
+  const remote = {
+    ...agent(),
+    get provider() {
+      remoteReads++;
+      return "claude";
+    },
+  };
+  type ModelStore = Parameters<typeof installRuntimeModelPresentation>[0];
+  let sessions: ReturnType<ModelStore["getState"]>["sessions"] = {
+    local: { agents: new Map([["a", local]]) },
+    remote: {
+      agents: new Map([
+        ["b", remote],
+        ["unchanged", local],
+      ]),
+    },
+  };
+  let notifyStore = () => {};
+  const plugins = Object.keys(sessions).map((serverId) => ({
+    id: "aster",
+    serverId,
+    lifetime: { signal: { aborted: false } },
+  }));
+  const dispose = installRuntimeModelPresentation(
+    {
+      getState: () => ({ sessions }),
+      setState: (patch) => {
+        sessions = patch.sessions;
+      },
+      subscribe: (listener) => {
+        notifyStore = listener;
+        return () => {};
+      },
+    },
+    { getSnapshot: () => plugins, subscribe: () => () => {} },
+  );
+
+  assert.equal(
+    sessions.remote?.agents.get("b")?.runtimeInfo?.model,
+    "claude-fable-5-2",
+  );
+  assert.ok(localReads > 0 && remoteReads > 0);
+  localReads = 0;
+  remoteReads = 0;
+  for (let i = 0; i < 20; i++) {
+    sessions = { ...sessions, local: { agents: sessions.local!.agents } };
+    notifyStore();
+  }
+  assert.equal(localReads, 0);
+  assert.equal(remoteReads, 0);
+
+  sessions = { ...sessions, remote: { agents: new Map([["b", remote]]) } };
+  notifyStore();
+  assert.equal(localReads, 0);
+  assert.ok(remoteReads > 0);
+  assert.equal(
+    sessions.remote?.agents.get("b")?.runtimeInfo?.model,
+    "claude-fable-5-2",
+  );
+  dispose();
+});
+
 test("활성 호스트 기존 대화를 즉시 보완하고 후속 이벤트·재진입·해제·원본 보존을 처리한다", () => {
   const initial = agent();
   const remote = { agents: new Map([["a", initial]]) };

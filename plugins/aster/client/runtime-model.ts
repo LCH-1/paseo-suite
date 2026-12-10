@@ -44,19 +44,17 @@ export function installRuntimeModelPresentation(
 ) {
   let stopped = false;
   let applying = false;
+  // Core replaces the agents map when an agent changes. Other session updates reuse it.
+  const checked = new WeakSet<Map<string, Agent>>();
   const apply = () => {
     if (stopped || applying) return;
-    const hosts = new Set(
-      registry
-        .getSnapshot()
-        .filter((p) => p.id === "aster" && !p.lifetime.signal.aborted)
-        .map((p) => p.serverId),
-    );
     const state = store.getState();
     let sessions = state.sessions;
-    for (const host of hosts) {
-      const session = state.sessions[host];
-      if (!session) continue;
+    for (const plugin of registry.getSnapshot()) {
+      if (plugin.id !== "aster" || plugin.lifetime.signal.aborted) continue;
+      const host = plugin.serverId;
+      const session = sessions[host];
+      if (!session || checked.has(session.agents)) continue;
       let agents = session.agents;
       for (const [id, agent] of session.agents) {
         const model = exactRuntimeModel(agent);
@@ -67,6 +65,7 @@ export function installRuntimeModelPresentation(
           runtimeInfo: { ...agent.runtimeInfo, model },
         });
       }
+      checked.add(agents);
       if (agents === session.agents) continue;
       if (sessions === state.sessions) sessions = { ...sessions };
       sessions[host] = { ...session, agents };
