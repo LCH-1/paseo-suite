@@ -55,6 +55,10 @@ export function installUsagePolling() {
   if (typeof document === "undefined" || typeof window === "undefined")
     return () => {};
   const runtime = globalThis as typeof globalThis & {
+    __PASEO_UI_USAGE_POLLING__?: WeakMap<
+      UsageQueryClient,
+      { owners: number; stop(): void }
+    >;
     __r?: (id: number) => {
       queryClient?: UsageQueryClient;
       useSessionStore?: {
@@ -77,9 +81,25 @@ export function installUsagePolling() {
   const queryClient = runtime.__r(ids.queryClient).queryClient;
   const sessions = runtime.__r(ids.sessions).useSessionStore;
   if (!queryClient || !sessions) return () => {};
-  return startUsagePolling(
-    queryClient,
-    (serverId) =>
-      sessions.getState().sessions[serverId]?.client?.isConnected === true,
-  );
+  const leases = (runtime.__PASEO_UI_USAGE_POLLING__ ??= new WeakMap());
+  let lease = leases.get(queryClient);
+  if (!lease) {
+    const stop = startUsagePolling(
+      queryClient,
+      (serverId) =>
+        sessions.getState().sessions[serverId]?.client?.isConnected === true,
+    );
+    lease = { owners: 0, stop };
+    leases.set(queryClient, lease);
+  }
+  lease.owners++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    if (--lease.owners === 0) {
+      leases.delete(queryClient);
+      lease.stop();
+    }
+  };
 }

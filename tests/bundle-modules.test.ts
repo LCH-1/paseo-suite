@@ -12,22 +12,24 @@ const sourcesKey = "__PASEO_SUITE_BUNDLE_SOURCES_1__";
 const url = "paseo://app/_expo/static/js/web/index-a1b2c3.js";
 const nextUrl = "paseo://app/_expo/static/js/web/index-d4e5f6.js?v=2";
 
-test("단독으로도 배포하는 Settings Sync의 사본은 UI의 원본과 같다", async () => {
-  const [original, copy] = await Promise.all(
-    ["ui", "settings-sync"].map(async (plugin) =>
-      (
-        await readFile(
-          new URL(
-            `../plugins/${plugin}/client/bundle-modules.ts`,
-            import.meta.url,
-          ),
-          "utf8",
-        )
-      ).replaceAll("\r\n", "\n"),
-    ),
-  );
-  assert.equal(copy, original);
-});
+for (const helper of ["bundle-modules", "watch-settings"]) {
+  test(`독립 배포하는 UI와 Settings Sync가 같은 ${helper} 구현을 사용한다`, async () => {
+    const [original, copy] = await Promise.all(
+      ["ui", "settings-sync"].map(async (plugin) =>
+        (
+          await readFile(
+            new URL(
+              `../plugins/${plugin}/client/${helper}.ts`,
+              import.meta.url,
+            ),
+            "utf8",
+          )
+        ).replaceAll("\r\n", "\n"),
+      ),
+    );
+    assert.equal(copy, original);
+  });
+}
 
 function harness(t: TestContext) {
   const descriptors = new Map<string, PropertyDescriptor | undefined>();

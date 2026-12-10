@@ -8,6 +8,7 @@ import importSessions from "./modules/import/index.client";
 import terminal from "./modules/terminal/index.client";
 import { UiModules } from "./client/modules";
 import { installUsagePolling } from "./client/usage-polling";
+import { watchSettings } from "./client/watch-settings";
 import { methods, moduleIds, settings } from "./shared/settings";
 
 const labels = {
@@ -54,7 +55,6 @@ export default function contribute(client: PluginClientContext) {
     terminal: () => terminal(client),
   });
   const cleanups = [
-    installUsagePolling(),
     ...[
       "global-workspace-tabs",
       "host-order",
@@ -68,58 +68,26 @@ export default function contribute(client: PluginClientContext) {
       Component: ModulesSettings,
     }),
   ];
-  let stopped = false;
-  let reading = false;
-  let dirty = false;
-  const refresh = () => {
-    if (stopped) return;
-    dirty = true;
-    if (reading) return;
-    reading = true;
-    void (async () => {
-      try {
-        while (dirty && !stopped) {
-          dirty = false;
-          try {
-            const result = await client.rpc(methods.read, {});
-            if (stopped) return;
-            if (result.status !== "ready") throw new Error(result.error);
-            modules.apply(settings.schema.parse(result.values));
-          } catch (error) {
-            if (!stopped)
-              console.error("[paseo-ui] 설정을 적용하지 못했습니다.", error);
-          }
-        }
-      } finally {
-        reading = false;
-      }
-    })();
-  };
-  const observation = client.paseo.observeEvents([
-    "status.plugin_settings_changed",
-  ]);
-  const unsubscribe = observation.subscribe({
-    snapshot: refresh,
-    update: (event) => {
-      if (event.type === "status" && event.payload.settingsId === settings.id)
-        refresh();
+  let releaseUsagePolling: (() => void) | undefined;
+  const stopWatching = watchSettings(
+    client,
+    settings,
+    methods.read,
+    (values) => modules.apply(values),
+    () => {
+      releaseUsagePolling ??= installUsagePolling();
     },
-    error: (error) =>
-      console.error("[paseo-ui] 설정 관찰이 중단되었습니다.", error),
-  });
-  void observation.ready.catch((error) => {
-    if (stopped) return;
-    console.error("[paseo-ui] 설정 관찰을 시작하지 못했습니다.", error);
-    refresh();
-  });
+  );
   return async () => {
-    stopped = true;
-    unsubscribe();
-    try {
-      await modules.dispose();
-    } finally {
-      cleanups.reverse().forEach((cleanup) => cleanup());
-      await observation.release();
-    }
+    releaseUsagePolling?.();
+    await Promise.all([
+      stopWatching(),
+      modules.dispose().finally(() => {
+        cleanups
+          .splice(0)
+          .reverse()
+          .forEach((cleanup) => cleanup());
+      }),
+    ]);
   };
 }
