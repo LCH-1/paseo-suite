@@ -48,7 +48,7 @@ export default function contribute(client) {
   }
   if (!modules) throw new Error("Global Workspace Tabs: unsupported Paseo module exports");
   const leaseKey = "__PASEO_GLOBAL_TABS_LEASE__";
-  const revision = "73bb7e877b477f0491f7f45b66d2dfd7122a8d78c5d4d5338444ca50eb6a9f33";
+  const revision = "3edde0da41ecc2d523c6d8a207564d11a901491b7784975ae13387c5e0a41cf2";
   let lease = globalThis[leaseKey];
   function retain(current) {
     const owner = Symbol();
@@ -569,6 +569,16 @@ export default function contribute(client) {
       preview: () => entries.find((entry) => !entry.pinned) || null,
       isPinned: (key) =>
         Boolean(entries.find((entry) => entry.key === key)?.pinned),
+      isActivePinnedTab(serverId, workspaceId, tab) {
+        const agentId = tab.target.agentId;
+        if (active !== agentKey(serverId, agentId) || !accepts(serverId, workspaceId))
+          return false;
+        const key = keyOf(serverId, workspaceId, tab.tabId);
+        const entry = entries.find(item => item.key === key && item.agentId === agentId && item.pinned);
+        return Boolean(entry && !archiveState(entry) && snapshotsFor(entry).every(
+          snapshot => !hasPlacement(snapshot, agentId) || snapshot.workspaceId === workspaceId,
+        ));
+      },
       pin(key) {
         const entry = entries.find((entry) => entry.key === key);
         if (entry && archiveState(entry)) {
@@ -1552,6 +1562,7 @@ export default function contribute(client) {
     const session = state[selection.serverId];
     const agent = session?.agents.get(tab.target.agentId) || session?.agentDetails.get(tab.target.agentId);
     if (agent?.workspaceId && agent.workspaceId !== selection.workspaceId) return false;
+    if (model.isActivePinnedTab(selection.serverId, selection.workspaceId, tab)) return true;
     model.reconcile(state);
     model.ingest(selection.serverId, selection.workspaceId, [{ tab, isActive: true }]);
     const entry = model.entries().find((item) => item.serverId === selection.serverId

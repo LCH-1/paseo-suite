@@ -301,6 +301,7 @@
     const session = state[selection.serverId];
     const agent = session?.agents.get(tab.target.agentId) || session?.agentDetails.get(tab.target.agentId);
     if (agent?.workspaceId && agent.workspaceId !== selection.workspaceId) return false;
+    if (model.isActivePinnedTab(selection.serverId, selection.workspaceId, tab)) return true;
     model.reconcile(state);
     model.ingest(selection.serverId, selection.workspaceId, [{ tab, isActive: true }]);
     const entry = model.entries().find((item) => item.serverId === selection.serverId

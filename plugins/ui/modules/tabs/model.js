@@ -503,6 +503,16 @@
       preview: () => entries.find((entry) => !entry.pinned) || null,
       isPinned: (key) =>
         Boolean(entries.find((entry) => entry.key === key)?.pinned),
+      isActivePinnedTab(serverId, workspaceId, tab) {
+        const agentId = tab.target.agentId;
+        if (active !== agentKey(serverId, agentId) || !accepts(serverId, workspaceId))
+          return false;
+        const key = keyOf(serverId, workspaceId, tab.tabId);
+        const entry = entries.find(item => item.key === key && item.agentId === agentId && item.pinned);
+        return Boolean(entry && !archiveState(entry) && snapshotsFor(entry).every(
+          snapshot => !hasPlacement(snapshot, agentId) || snapshot.workspaceId === workspaceId,
+        ));
+      },
       pin(key) {
         const entry = entries.find((entry) => entry.key === key);
         if (entry && archiveState(entry)) {

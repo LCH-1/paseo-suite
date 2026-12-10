@@ -2292,6 +2292,48 @@ test("첫 실제 composer 입력과 IME 조합에서만 해당 pane 대화를 �
   );
 });
 
+test("고정된 대화에 다시 입력할 때 닫은 미리보기의 저장소는 조회하지 않는다", () => {
+  const saved = storage();
+  const app = harness(undefined, false, false, false, { storage: saved });
+  for (let i = 0; i < 100; i++) app.model.ingest("host", "a", [row("past-" + i)]);
+  app.render(app.props("a", [row("a")]));
+  const input = composer();
+  app.emit("input", { target: input, data: "a" });
+  assert.equal(app.model.preview(), null);
+  const keys = [];
+  const read = saved.getItem;
+  saved.getItem = (key) => { keys.push(key); return read(key); };
+  for (let i = 0; i < 20; i++) app.emit("input", { target: input, data: "b" });
+  assert.equal(keys.some(key => key.includes("agent-past-")), false);
+  const revision = app.model.revision();
+  app.session.agents.set("agent-a", { archivedAt: "now" });
+  app.emit("input", { target: input, data: "c" });
+  assert.ok(app.model.revision() > revision);
+  assert.equal(app.model.tabPresence("host", "agent-a").isOpen, false);
+});
+
+test("초안에서 첫 대화로 바뀐 포커스와 새 탭 ID는 원래 고정 절차를 거친다", () => {
+  const app = harness();
+  app.render(app.props("a", [row("a")]));
+  const input = composer();
+  app.emit("input", { target: input, data: "p" });
+  app.setLayout("a", { tabId: "draft", target: { kind: "draft", draftId: "draft" } });
+  app.emit("input", { target: input, data: "d" });
+  const revision = app.model.revision();
+  app.setLayout("a", row("first").tab);
+  app.emit("input", { target: input, data: "f" });
+  assert.ok(app.model.revision() > revision);
+  assert.deepEqual(app.model.entries().map(e => [e.agentId, e.pinned]), [
+    ["agent-a", true], ["agent-first", true],
+  ]);
+  let reconciles = 0;
+  const reconcile = app.model.reconcile;
+  app.model.reconcile = states => { reconciles++; return reconcile(states); };
+  app.setLayout("a", { ...row("first").tab, tabId: "replacement" });
+  app.emit("input", { target: input, data: "r" });
+  assert.equal(reconciles, 1);
+});
+
 test("사이드바 단일 클릭은 임시 탭만 교체하고 이미 고정한 탭은 남긴다", () => {
   const app = harness();
   app.render(app.props("saved", [row("saved")]));
