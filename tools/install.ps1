@@ -48,7 +48,11 @@ function Get-SuiteRelease {
     $version = $Matches[1]
     if ($Tag -ne 'latest' -and "v$version" -ne $Tag) { throw "Release $Tag does not describe Suite $Tag." }
     $installer = "Paseo-Suite-$version-x64.exe"
-    return [pscustomobject]@{ Version = [version]$version; Tag = "v$version"; Installer = $installer }
+    $release = [pscustomobject]@{ Version = [version]$version; Tag = "v$version"; Installer = $installer }
+    if ($lock.PSObject.Properties['treeHash'] -and $lock.treeHash -match '^[a-f0-9]{64}$') {
+        $release | Add-Member -NotePropertyName TreeHash -NotePropertyValue $lock.treeHash
+    }
+    return $release
 }
 
 function Get-SuiteRegistrations {
@@ -286,6 +290,7 @@ function Invoke-SuiteRollback {
         Remove-SuiteDownloads -KeepTag $release.Tag
     }
     $result = [ordered]@{ version = "$($release.Version)"; status = $status; action = 'rollback'; installer = $installer; checkedAt = [DateTime]::UtcNow.ToString('o') }
+    if ($release.PSObject.Properties['TreeHash']) { $result['treeHash'] = $release.TreeHash }
     $result | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $script:UpdaterRoot 'status.json') -Encoding UTF8
     Write-Output "Suite rollback $status. Installer: $installer"
     if ($status -eq 'installed') { Write-Output 'Start Paseo to switch to the plugins bundled with this release. Automatic updates stay off until you enable them again.' }

@@ -4,6 +4,7 @@ import os from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { newerInstalledPlugin, type BundledPlugin } from "./installed-plugin";
 import {
   planMigration,
   transitionPlugins,
@@ -30,15 +31,22 @@ async function hasConsolidatedUi(
 ) {
   if (source?.source !== "directory" || typeof source.path !== "string")
     return false;
-  const manifest = await optional(
-    path.resolve(home, source.path, "paseo-plugin.json"),
-  );
-  if (manifest === null) return false;
   try {
-    const value = JSON.parse(manifest);
+    const value = JSON.parse(
+      await fs.readFile(
+        path.resolve(home, source.path, "paseo-plugin.json"),
+        "utf8",
+      ),
+    );
     return value?.id === "terminal-tabs" && value?.name === "Paseo UI";
   } catch (error) {
-    if (error instanceof SyntaxError) return false;
+    if (
+      error instanceof SyntaxError ||
+      ["ENOENT", "ENOTDIR", "EISDIR"].includes(
+        (error as NodeJS.ErrnoException).code ?? "",
+      )
+    )
+      return false;
     throw error;
   }
 }
@@ -59,12 +67,53 @@ interface Context {
 interface Lock {
   schemaVersion: number;
   treeHash: string;
-  plugins: Array<{
-    id: string;
-    name: string;
-    files: Array<{ path: string; sha256: string }>;
-  }>;
+  suiteVersion?: string;
+  plugins: BundledPlugin[];
   compatibility?: Lock["plugins"];
+}
+
+interface InstalledState {
+  treeHash: string;
+  nativeUsagePending?: boolean;
+  retained?: Record<string, string>;
+  rollbackAt?: string;
+  startedAt?: number;
+}
+
+async function requestedRollback(
+  lock: Lock,
+  previous: InstalledState | null,
+  statePath: string,
+  configPath: string,
+) {
+  if (!lock.suiteVersion || !process.env.LOCALAPPDATA) return;
+  const statusPath = path.join(
+    process.env.LOCALAPPDATA,
+    "PaseoSuite/updater/status.json",
+  );
+  let status;
+  // Windows PowerShell 5 writes a BOM. A concurrent status write can be incomplete.
+  try {
+    const raw = await fs.readFile(statusPath, "utf8");
+    status = JSON.parse(raw.replace(/^\uFEFF/, ""));
+  } catch {
+    return;
+  }
+  if (
+    status?.action !== "rollback" ||
+    status.status !== "installed" ||
+    status.version !== lock.suiteVersion ||
+    (status.treeHash && status.treeHash !== lock.treeHash) ||
+    typeof status.checkedAt !== "string" ||
+    status.checkedAt === previous?.rollbackAt
+  )
+    return;
+  const before =
+    previous?.startedAt ??
+    (await fs.stat(previous ? statePath : configPath).catch(() => null))
+      ?.mtimeMs;
+  if (before !== undefined && Date.parse(status.checkedAt) >= before)
+    return status.checkedAt;
 }
 
 const RELEASE_GRACE_MS = 24 * 60 * 60 * 1000;
@@ -291,6 +340,7 @@ async function cleanupResidue(home: string, release: string, treeHash: string) {
 }
 
 export async function prepare(context: Context) {
+  const startedAt = Date.now();
   const { home, executable, resourcesPath } = context;
   const bundle = context.bundlePath ?? path.join(resourcesPath, "suite");
   const lock = JSON.parse(
@@ -366,20 +416,46 @@ export async function prepare(context: Context) {
   }
   const statePath = path.join(home, "suite", "installed.json");
   const oldState = await optional(statePath);
+  const previous: InstalledState | null = oldState
+    ? JSON.parse(oldState)
+    : null;
+  const configPath = path.join(home, "config.json");
+  const rollbackAt = await requestedRollback(
+    lock,
+    previous,
+    statePath,
+    configPath,
+  );
   const running = await context.isDaemonRunning();
-  if (
-    oldState &&
-    JSON.parse(oldState).treeHash === lock.treeHash &&
-    (!JSON.parse(oldState).nativeUsagePending || running)
-  ) {
+  const settled =
+    previous?.treeHash === lock.treeHash &&
+    (!previous.nativeUsagePending || running);
+  const priorRetained = previous?.retained ?? {};
+  const raw =
+    settled && !rollbackAt && !Object.keys(priorRetained).length
+      ? null
+      : await optional(configPath);
+  const config: Config = raw === null ? {} : JSON.parse(raw);
+  const retained: Record<string, string> = {};
+  const repair: string[] = [];
+  for (const plugin of lock.plugins) {
+    const source = config.plugins?.[plugin.id];
+    if (
+      rollbackAt ||
+      !source ||
+      (settled && priorRetained[plugin.id] !== source.path)
+    )
+      continue;
+    if (await newerInstalledPlugin(home, source, plugin, release))
+      retained[plugin.id] = source.path;
+    else if (settled) repair.push(plugin.id);
+  }
+  if (settled && !rollbackAt && !repair.length) {
     // A pending native usage switch keeps the old host's sources until restart.
-    if (!JSON.parse(oldState).nativeUsagePending)
+    if (!previous.nativeUsagePending)
       await cleanupResidue(home, release, lock.treeHash);
     return;
   }
-  const configPath = path.join(home, "config.json");
-  const raw = await optional(configPath);
-  const config: Config = raw === null ? {} : JSON.parse(raw);
   // On a running old host keep its Windows source alive until a normal daemon
   // restart. No running coding agent is stopped by the distribution installer.
   const migration = planMigration(config, release, {
@@ -390,6 +466,13 @@ export async function prepare(context: Context) {
       oldState === null &&
       (await hasConsolidatedUi(home, config.plugins?.["terminal-tabs"])),
   });
+  for (const id of Object.keys(retained))
+    migration.config.plugins![id] = config.plugins![id];
+  if (settled && !rollbackAt) {
+    const plugins = { ...config.plugins };
+    for (const id of repair) plugins[id] = migration.config.plugins![id];
+    migration.config = { ...config, plugins };
+  }
   if (
     running &&
     config.pluginsEnabled === true &&
@@ -570,6 +653,9 @@ export async function prepare(context: Context) {
           release,
           checkpoint,
           nativeUsagePending: running,
+          startedAt,
+          retained,
+          rollbackAt: rollbackAt ?? previous?.rollbackAt,
         },
         null,
         2,

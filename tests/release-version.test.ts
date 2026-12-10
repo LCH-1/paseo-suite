@@ -513,7 +513,7 @@ const olderReleaseAssets = `
 $script:requests = @()
 function Invoke-SuiteRequest($Asset, $Tag, $OutFile) {
   $script:requests += "$Tag/$Asset"
-  if ($Asset -eq 'suite-lock.json') { return [pscustomobject]@{ schemaVersion=1; suiteVersion=$Tag.Substring(1) } }
+  if ($Asset -eq 'suite-lock.json') { return [pscustomobject]@{ schemaVersion=1; suiteVersion=$Tag.Substring(1); treeHash=('a' * 64) } }
   if ($Asset -eq 'Paseo-Suite-1.2.1-x64.exe') { Set-Content $OutFile 'old installer'; return }
   if ($Asset -eq 'SHA256SUMS') { @('${createHash("sha256").update("old installer\r\n").digest("hex")}  Paseo-Suite-1.2.1-x64.exe') | Set-Content $OutFile; return }
   throw "missing release asset: $Tag/$Asset"
@@ -549,6 +549,7 @@ Assert ((Get-Content $helper -Raw).Trim() -eq 'current helper') 'current helper 
 Assert (-not (Test-Path (Join-Path $script:UpdaterRoot 'v1.2.1'))) 'local installer copy kept'
 $status = Get-Content (Join-Path $script:UpdaterRoot 'status.json') -Raw | ConvertFrom-Json
 Assert ($status.action -eq 'rollback' -and $status.status -eq 'installed' -and $status.version -eq '1.2.1') 'status not recorded'
+Assert ($status.treeHash -eq ('a' * 64)) 'rollback receipt did not identify the installed bundle'
 `);
     assert.match(stdout, /Rollback Suite: 1\.2\.1; installed: 1\.2\.3/);
   },
