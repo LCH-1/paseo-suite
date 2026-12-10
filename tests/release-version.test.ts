@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, mkdtemp, writeFile, rm } from "node:fs/promises";
+import { readFile, mkdtemp, writeFile, mkdir, rm } from "node:fs/promises";
 import os from "node:os";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -9,6 +9,57 @@ import { promisify } from "node:util";
 
 const root = path.resolve(import.meta.dirname, "..");
 const read = (file: string) => readFile(path.join(root, file), "utf8");
+
+test("Suite 빌드는 지정한 Core를 사용하고 --core 옵션을 환경 변수보다 우선한다", async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "suite-core-test-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const core = path.join(directory, "custom core");
+  const output = path.join(directory, "dist");
+  await mkdir(core);
+  const execute = promisify(execFile);
+  const git = (...args: string[]) =>
+    execute("git", args, { cwd: core, windowsHide: true });
+  await git("init", "--quiet");
+  await writeFile(path.join(core, "LICENSE"), "Suite fixture license\n");
+  await git("add", "LICENSE");
+  await git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.org",
+    "-c",
+    "commit.gpgSign=false",
+    "commit",
+    "--quiet",
+    "-m",
+    "Test fixture",
+  );
+  const revision = (await git("rev-parse", "HEAD")).stdout.trim();
+
+  for (const [environment, args] of [
+    [core, []],
+    [path.join(directory, "missing"), [`--core=${core}`]],
+  ] as const) {
+    await execute(
+      process.execPath,
+      [
+        path.join(root, "tools/build.mjs"),
+        "--only=aster",
+        `--out=${output}`,
+        ...args,
+      ],
+      {
+        env: { ...process.env, PASEO_CORE_ROOT: environment },
+        windowsHide: true,
+      },
+    );
+    const lock = JSON.parse(
+      await readFile(path.join(output, "suite-lock.json"), "utf8"),
+    );
+    assert.equal(lock.core.revision, revision);
+    assert.equal(lock.core.dirty, false);
+  }
+});
 
 test(
   "Windows 빌드의 중간 명령 실패는 뒤의 성공 명령으로 가려지지 않는다",
@@ -82,7 +133,9 @@ test("Windows 설치본은 검증된 Core의 보관 탭 연동과 사이드바 �
         "git",
         [
           "-C",
-          path.resolve(root, "../paseo-core"),
+          path.resolve(
+            process.env.PASEO_CORE_ROOT ?? path.join(root, "../paseo-core"),
+          ),
           "show",
           `${ref}:packages/app/src/${file}`,
         ],

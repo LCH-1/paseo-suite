@@ -16,6 +16,7 @@ const output = path.resolve(
 );
 const core = path.resolve(
   process.argv.find((arg) => arg.startsWith("--core="))?.slice(7) ??
+    process.env.PASEO_CORE_ROOT ??
     path.join(root, "../paseo-core"),
 );
 if (!only || only === "settings-sync")
