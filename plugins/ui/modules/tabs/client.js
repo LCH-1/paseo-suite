@@ -292,11 +292,11 @@
       .find(item => paneId ? item.paneId === paneId : item.isFocused !== false);
     const tab = pane ? pane.tabs.find((item) => item.tabId === pane.focusedTabId)
       : source?.tabs.find(item => item.isActive)?.tab;
-    return tab?.target?.kind === "agent" ? tab : null;
+    return tab || null;
   }
   function pinSelected(selection, paneId, agentId) {
     const tab = activeTarget(selection, paneId);
-    if (!tab || (agentId && tab.target.agentId !== agentId)) return false;
+    if (tab?.target?.kind !== "agent" || (agentId && tab.target.agentId !== agentId)) return false;
     const state = sessions.getState().sessions;
     const session = state[selection.serverId];
     const agent = session?.agents.get(tab.target.agentId) || session?.agentDetails.get(tab.target.agentId);
@@ -312,12 +312,22 @@
   }
   function flushPinIntent() {
     if (!pinIntent || disposed) return;
-    if (Date.now() > pinIntent.expires) { pinIntent = null; return; }
-    const selection = currentSelection();
-    if (!selection || selection.serverId !== pinIntent.serverId
-      || (pinIntent.workspaceId && selection.workspaceId !== pinIntent.workspaceId)) return;
     const intent = pinIntent;
+    const selection = currentSelection();
+    if (!selection || selection.serverId !== intent.serverId
+      || (intent.workspaceId && selection.workspaceId !== intent.workspaceId)) {
+      if (intent.entered || Date.now() > intent.expires) pinIntent = null;
+      return;
+    }
+    if (!intent.workspaceId && Date.now() > intent.expires) { pinIntent = null; return; }
+    if (intent.workspaceId) intent.entered = true;
+    if (!intent.agentId && /(?:^|[?&])open=conversation(?:&|$)/.test(globalThis.location?.search || "")) {
+      intent.waitingForOpen = true;
+      return;
+    }
     pinIntent = null;
+    const kind = activeTarget(selection)?.target?.kind;
+    if (!intent.agentId && (kind ? kind !== "agent" : intent.waitingForOpen)) return;
     if (!pinSelected(selection, null, intent.agentId)) pinIntent = intent;
   }
   function eventElement(event) {
@@ -534,6 +544,7 @@
   const windowEvents = [["keydown", onGlobalKey], ["pointerdown", resetCycle], ["blur", resetCycle], ["storage", onStorage], ["paseo:agent-deleted", onAgentDeleted]];
   if (globalThis.window?.addEventListener) windowEvents.forEach(([name, listener]) => window.addEventListener(name, listener, true));
   const releaseLayout = typeof layouts.subscribe === "function" ? layouts.subscribe(flushPinIntent) : () => {};
+  const releasePinNavigation = globalThis.PaseoGlobalTabsHistory.observeRouteCommits(globalThis.window, flushPinIntent);
   function activate(entry) {
     navigation.navigateToWorkspace({ serverId: entry.serverId, workspaceId: entry.workspaceId,
       target: { kind: "agent", agentId: entry.agentId }, placement: { mode: "focused" } });
@@ -912,6 +923,7 @@
     entriesByAgent.clear();
     pinIntent = null;
     releaseLayout();
+    releasePinNavigation();
     history.dispose();
     if (globalThis.document?.removeEventListener) documentEvents.forEach(([name, listener]) => document.removeEventListener(name, listener, true));
     if (globalThis.window?.removeEventListener) windowEvents.forEach(([name, listener]) => window.removeEventListener(name, listener, true));

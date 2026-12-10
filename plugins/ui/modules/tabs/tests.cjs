@@ -1118,6 +1118,8 @@ function harness(
       },
     },
     window: {
+      history: initial.browserHistory,
+      navigation: initial.navigation,
       addEventListener(name, listener) {
         if (!windowListeners.has(name)) windowListeners.set(name, new Set());
         windowListeners.get(name).add(listener);
@@ -2354,6 +2356,61 @@ test("사이드바 단일 클릭은 임시 탭만 교체하고 이미 고정한 
   assert.equal(app.model.preview()?.agentId, "agent-b");
   app.emit("dblclick", { target: element({}, sidebar), isTrusted: true });
   assert.equal(app.model.preview(), null);
+});
+
+for (const kind of ["draft", "new_tab"]) {
+  test("수화가 끝난 " + kind + "에서는 다음 키보드 전환으로 다른 대화를 고정하지 않는다", () => {
+    const navigation = new EventTarget();
+    const app = harness(undefined, false, false, false, { navigation });
+    app.render(app.props("a", [row("a")]));
+    app.setLayout("b", { tabId: "initial", target: { kind, draftId: "with-input" } });
+    app.emit("dblclick", { target: element({ "data-testid": "sidebar-workspace-row-host:b" }) });
+    app.context.location.pathname = "/h/host/workspace/b";
+    navigation.dispatchEvent(new Event("currententrychange"));
+    app.setLayout("b", row("later").tab);
+    assert.equal(app.model.tabPresence("host", "agent-later").isOpen, false);
+  });
+}
+
+test("지연된 pushState와 replaceState는 대화 열기 완료 후 최종 대화만 고정한다", async () => {
+  let app;
+  const browserHistory = {
+    pushState(state, title, url) {
+      const parsed = new URL(url, "http://localhost");
+      app.context.location.pathname = parsed.pathname;
+      app.context.location.search = parsed.search;
+      return state;
+    },
+    replaceState(state, title, url) { return this.pushState(state, title, url); },
+  };
+  const { pushState, replaceState } = browserHistory;
+  app = harness(undefined, false, false, false, { browserHistory });
+  app.render(app.props("a", [row("a")]));
+  app.emit("dblclick", { target: element({ "data-testid": "sidebar-workspace-row-host:b" }) });
+  app.setLayout("b", row("stale").tab);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(browserHistory.pushState(1, "", "/h/host/workspace/b?open=conversation"), 1);
+  app.advanceTime(12_000);
+  assert.equal(app.model.tabPresence("host", "agent-stale").isOpen, false);
+  app.setLayout("b", row("b").tab);
+  assert.equal(app.model.tabPresence("host", "agent-b").isOpen, false);
+  assert.equal(browserHistory.replaceState(2, "", "/h/host/workspace/b"), 2);
+  assert.deepEqual(app.model.entries().map(e => [e.agentId, e.pinned]), [["agent-b", true]]);
+  app.context.__PASEO_GLOBAL_TABS__.dispose();
+  assert.equal(browserHistory.pushState, pushState);
+  assert.equal(browserHistory.replaceState, replaceState);
+});
+
+test("레이아웃이 준비된 뒤 나중 작업에서 pushState만 실행해도 대상 대화를 고정한다", async () => {
+  let app;
+  const browserHistory = { pushState(state, title, url) { app.context.location.pathname = url; } };
+  app = harness(undefined, false, false, false, { browserHistory });
+  app.render(app.props("a", [row("a")]));
+  app.emit("dblclick", { target: element({ "data-testid": "sidebar-workspace-row-host:b" }) });
+  app.setLayout("b", row("b").tab);
+  await new Promise(resolve => setImmediate(resolve));
+  browserHistory.pushState(null, "", "/h/host/workspace/b");
+  assert.deepEqual(app.model.entries().map(e => [e.agentId, e.pinned]), [["agent-b", true]]);
 });
 
 test("사이드바 메뉴와 다중 선택은 미리보기 고정에 영향을 주지 않는다", () => {

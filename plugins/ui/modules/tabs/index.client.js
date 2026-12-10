@@ -48,7 +48,7 @@ export default function contribute(client) {
   }
   if (!modules) throw new Error("Global Workspace Tabs: unsupported Paseo module exports");
   const leaseKey = "__PASEO_GLOBAL_TABS_LEASE__";
-  const revision = "3edde0da41ecc2d523c6d8a207564d11a901491b7784975ae13387c5e0a41cf2";
+  const revision = "fc9cad55273137b6e35dc9d1c487a521c2600bc05757fa22b53994c4f6171d58";
   let lease = globalThis[leaseKey];
   function retain(current) {
     const owner = Symbol();
@@ -1257,7 +1257,41 @@ export default function contribute(client) {
     }
     return { restore, onKey, dispose() { stopped = true; if (model.close === closeWithHistory) model.close = close; } };
   }
-  return { install };
+  function observeRouteCommits(win, notify) {
+    if (!win) return () => {};
+    const navigation = win.navigation;
+    if (navigation?.addEventListener) {
+      navigation.addEventListener("currententrychange", notify);
+      return () => navigation.removeEventListener("currententrychange", notify);
+    }
+    win.addEventListener?.("popstate", notify, true);
+    const history = win.history;
+    const releases = [];
+    for (const name of ["pushState", "replaceState"]) {
+      const original = history?.[name];
+      if (typeof original !== "function") continue;
+      const descriptor = Object.getOwnPropertyDescriptor(history, name);
+      const wrapped = function (...args) {
+        const result = original.apply(this, args);
+        try { notify?.(); } catch (error) { console.warn("[global-workspace-tabs] Route update failed", error); }
+        return result;
+      };
+      try {
+        history[name] = wrapped;
+        releases.push(() => {
+          if (history[name] !== wrapped) return;
+          if (descriptor) Object.defineProperty(history, name, descriptor);
+          else delete history[name];
+        });
+      } catch {}
+    }
+    return () => {
+      win.removeEventListener?.("popstate", notify, true);
+      notify = null;
+      releases.forEach(release => release());
+    };
+  }
+  return { install, observeRouteCommits };
 })();
   (function () {
   "use strict";
@@ -1553,11 +1587,11 @@ export default function contribute(client) {
       .find(item => paneId ? item.paneId === paneId : item.isFocused !== false);
     const tab = pane ? pane.tabs.find((item) => item.tabId === pane.focusedTabId)
       : source?.tabs.find(item => item.isActive)?.tab;
-    return tab?.target?.kind === "agent" ? tab : null;
+    return tab || null;
   }
   function pinSelected(selection, paneId, agentId) {
     const tab = activeTarget(selection, paneId);
-    if (!tab || (agentId && tab.target.agentId !== agentId)) return false;
+    if (tab?.target?.kind !== "agent" || (agentId && tab.target.agentId !== agentId)) return false;
     const state = sessions.getState().sessions;
     const session = state[selection.serverId];
     const agent = session?.agents.get(tab.target.agentId) || session?.agentDetails.get(tab.target.agentId);
@@ -1573,12 +1607,22 @@ export default function contribute(client) {
   }
   function flushPinIntent() {
     if (!pinIntent || disposed) return;
-    if (Date.now() > pinIntent.expires) { pinIntent = null; return; }
-    const selection = currentSelection();
-    if (!selection || selection.serverId !== pinIntent.serverId
-      || (pinIntent.workspaceId && selection.workspaceId !== pinIntent.workspaceId)) return;
     const intent = pinIntent;
+    const selection = currentSelection();
+    if (!selection || selection.serverId !== intent.serverId
+      || (intent.workspaceId && selection.workspaceId !== intent.workspaceId)) {
+      if (intent.entered || Date.now() > intent.expires) pinIntent = null;
+      return;
+    }
+    if (!intent.workspaceId && Date.now() > intent.expires) { pinIntent = null; return; }
+    if (intent.workspaceId) intent.entered = true;
+    if (!intent.agentId && /(?:^|[?&])open=conversation(?:&|$)/.test(globalThis.location?.search || "")) {
+      intent.waitingForOpen = true;
+      return;
+    }
     pinIntent = null;
+    const kind = activeTarget(selection)?.target?.kind;
+    if (!intent.agentId && (kind ? kind !== "agent" : intent.waitingForOpen)) return;
     if (!pinSelected(selection, null, intent.agentId)) pinIntent = intent;
   }
   function eventElement(event) {
@@ -1795,6 +1839,7 @@ export default function contribute(client) {
   const windowEvents = [["keydown", onGlobalKey], ["pointerdown", resetCycle], ["blur", resetCycle], ["storage", onStorage], ["paseo:agent-deleted", onAgentDeleted]];
   if (globalThis.window?.addEventListener) windowEvents.forEach(([name, listener]) => window.addEventListener(name, listener, true));
   const releaseLayout = typeof layouts.subscribe === "function" ? layouts.subscribe(flushPinIntent) : () => {};
+  const releasePinNavigation = globalThis.PaseoGlobalTabsHistory.observeRouteCommits(globalThis.window, flushPinIntent);
   function activate(entry) {
     navigation.navigateToWorkspace({ serverId: entry.serverId, workspaceId: entry.workspaceId,
       target: { kind: "agent", agentId: entry.agentId }, placement: { mode: "focused" } });
@@ -2173,6 +2218,7 @@ export default function contribute(client) {
     entriesByAgent.clear();
     pinIntent = null;
     releaseLayout();
+    releasePinNavigation();
     history.dispose();
     if (globalThis.document?.removeEventListener) documentEvents.forEach(([name, listener]) => document.removeEventListener(name, listener, true));
     if (globalThis.window?.removeEventListener) windowEvents.forEach(([name, listener]) => window.removeEventListener(name, listener, true));

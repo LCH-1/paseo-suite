@@ -93,5 +93,39 @@
     }
     return { restore, onKey, dispose() { stopped = true; if (model.close === closeWithHistory) model.close = close; } };
   }
-  return { install };
+  function observeRouteCommits(win, notify) {
+    if (!win) return () => {};
+    const navigation = win.navigation;
+    if (navigation?.addEventListener) {
+      navigation.addEventListener("currententrychange", notify);
+      return () => navigation.removeEventListener("currententrychange", notify);
+    }
+    win.addEventListener?.("popstate", notify, true);
+    const history = win.history;
+    const releases = [];
+    for (const name of ["pushState", "replaceState"]) {
+      const original = history?.[name];
+      if (typeof original !== "function") continue;
+      const descriptor = Object.getOwnPropertyDescriptor(history, name);
+      const wrapped = function (...args) {
+        const result = original.apply(this, args);
+        try { notify?.(); } catch (error) { console.warn("[global-workspace-tabs] Route update failed", error); }
+        return result;
+      };
+      try {
+        history[name] = wrapped;
+        releases.push(() => {
+          if (history[name] !== wrapped) return;
+          if (descriptor) Object.defineProperty(history, name, descriptor);
+          else delete history[name];
+        });
+      } catch {}
+    }
+    return () => {
+      win.removeEventListener?.("popstate", notify, true);
+      notify = null;
+      releases.forEach(release => release());
+    };
+  }
+  return { install, observeRouteCommits };
 });
