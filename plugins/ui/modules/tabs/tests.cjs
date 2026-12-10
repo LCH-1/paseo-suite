@@ -1100,6 +1100,11 @@ function harness(
     location: { pathname: "/h/host/workspace/a" },
     document: {
       visibilityState: "visible",
+      querySelector(selector) {
+        return selector === '[data-testid="workspace-tabs-row"]' && initial.desktopRow !== false
+          ? element({ "data-testid": "workspace-tabs-row" })
+          : null;
+      },
       querySelectorAll(selector) {
         return selector === ":popover-open" ? popovers : overlays;
       },
@@ -1127,7 +1132,9 @@ function harness(
       scheduled.push(callback);
       return scheduled.length;
     },
-    clearInterval() {},
+    clearInterval(id) {
+      delete scheduled[id - 1];
+    },
     PaseoGlobalTabsHistory: history,
     PaseoGlobalTabsModel: require("./model.js"),
     PaseoGlobalTabsMetadata: {
@@ -1317,7 +1324,7 @@ function harness(
     },
     initialLayoutState,
     getLayoutState: () => layoutState,
-    tick: () => scheduled[0](),
+    tick: () => scheduled[0]?.(),
   };
 }
 test("통합 탭은 원래 워크스페이스로 이동하고 닫아도 대화를 종료하지 않는다", () => {
@@ -1533,9 +1540,28 @@ test("새로고침 직후 탭 행을 갱신해도 원래 레이아웃 값은 바
     app.getLayoutState().layoutByWorkspace["host:a"],
     before.layoutByWorkspace["host:a"],
   );
+  app.tick();
   app.render(app.props("a", [row("a")]));
   app.tick();
   assert.equal(app.calls.filter(([kind]) => kind === "refresh").length, 1);
+});
+test("데스크톱 탭 행이 없는 모바일에서는 초기 레이아웃을 다시 쓰지 않는다", () => {
+  const app = harness(undefined, false, false, false, { desktopRow: false });
+  const before = app.getLayoutState();
+  for (let i = 0; i < 101; i++) app.tick();
+  assert.equal(app.getLayoutState(), before);
+});
+test("데스크톱 행을 이미 표시한 창은 레이아웃 수화 후 한 번 갱신한다", () => {
+  const app = harness();
+  const original = app.getLayoutState().layoutByWorkspace;
+  app.setLayoutState({ layoutByWorkspace: {} });
+  app.tick();
+  app.setLayoutState({ layoutByWorkspace: original });
+  const previousCalls = app.calls.length;
+  app.tick();
+  app.tick();
+  assert.equal(app.calls.length, previousCalls + 1);
+  assert.notEqual(app.getLayoutState().layoutByWorkspace["host:a"], original["host:a"]);
 });
 test("마지막 탭을 닫으면 대화를 종료하지 않고 새 탭 화면을 연다", () => {
   const app = harness();

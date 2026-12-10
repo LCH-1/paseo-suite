@@ -48,7 +48,7 @@ export default function contribute(client) {
   }
   if (!modules) throw new Error("Global Workspace Tabs: unsupported Paseo module exports");
   const leaseKey = "__PASEO_GLOBAL_TABS_LEASE__";
-  const revision = "d1deccc2aeca51e6c35a5ef6d5cc0a7398bf1df4e67189901bc4fb9c2d328cc8";
+  const revision = "73bb7e877b477f0491f7f45b66d2dfd7122a8d78c5d4d5338444ca50eb6a9f33";
   let lease = globalThis[leaseKey];
   function retain(current) {
     const owner = Symbol();
@@ -2176,19 +2176,18 @@ export default function contribute(client) {
   } };
   let refreshAttempts = 0;
   const refreshTimer = setInterval(() => {
-    if (rendered || ++refreshAttempts > 100) {
-      clearInterval(refreshTimer);
-      timers.delete(refreshTimer);
-      return;
+    // 새로 마운트되는 행은 교체한 컴포넌트를 사용한다. 기존 데스크톱 행만 한 번 갱신한다.
+    if (!rendered && ++refreshAttempts <= 100 && globalThis.document?.querySelector?.('[data-testid="workspace-tabs-row"]')) {
+      const selected = navigation.getLastWorkspaceSelection();
+      if (!selected) return;
+      const key = selected.serverId + ":" + selected.workspaceId;
+      const state = layouts.getState();
+      const layout = state.layoutByWorkspace[key];
+      if (!layout) return;
+      layouts.setState({ layoutByWorkspace: { ...state.layoutByWorkspace, [key]: structuredClone(layout) } });
     }
-    const selected = navigation.getLastWorkspaceSelection();
-    if (!selected) return;
-    const key = selected.serverId + ":" + selected.workspaceId;
-    const state = layouts.getState();
-    const layout = state.layoutByWorkspace[key];
-    if (!layout) return;
-    // 이미 마운트된 React 컴파일러 캐시가 새 탭 행을 참조하도록 동일 값의 새 객체를 전달한다.
-    layouts.setState({ layoutByWorkspace: { ...state.layoutByWorkspace, [key]: structuredClone(layout) } });
+    clearInterval(refreshTimer);
+    timers.delete(refreshTimer);
   }, 100);
   timers.add(refreshTimer);
   console.info("[global-workspace-tabs] ready");
