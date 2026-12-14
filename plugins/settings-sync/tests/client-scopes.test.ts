@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { AutoClient } from "../client/automation";
 import { capture, hostKey, restore, type StorageAdapter } from "../client/storage";
 import { offStatus, type AutoScopes, type AutoStatus } from "../shared/automation";
-import { preferenceKeys } from "../shared/model";
+import { alwaysCoveredPreferenceKeys } from "../shared/model";
 
 class MemoryStorage implements StorageAdapter {
   values = new Map<string, string>();
@@ -25,7 +25,7 @@ test("capture never reads or parses deselected host and preference groups", () =
   assert.deepEqual(capture(storage, none), { hosts: [], preferences: {} });
   storage.getItem = read;
   storage.setItem(appKey, '{"theme":"dark"}');
-  assert.deepEqual(capture(storage, { ...none, preferences: true }), { hosts: [], preferences: { [appKey]: '{"theme":"dark"}' }, preferenceCoverage: [...preferenceKeys] });
+  assert.deepEqual(capture(storage, { ...none, preferences: true }), { hosts: [], preferences: { [appKey]: '{"theme":"dark"}' }, preferenceCoverage: [...alwaysCoveredPreferenceKeys] });
   storage.setItem(hostKey, "[]");
   storage.setItem(appKey, "invalid preference JSON");
   assert.deepEqual(capture(storage, { ...none, hosts: true }), { hosts: [], preferences: {}, hostSettings: { hosts: [], order: null } });
@@ -64,10 +64,10 @@ test("automatic tick and acknowledgement send only selected client groups", asyn
   const client = new AutoClient({
     status: async () => ready(scopes), enable: async () => ready(scopes), disable: async () => offStatus,
     tick: async (input) => {
-      assert.deepEqual(input.client, { hosts: [], preferences: { [appKey]: '{"theme":"light"}' }, preferenceCoverage: [...preferenceKeys] });
+      assert.deepEqual(input.client, { hosts: [], preferences: { [appKey]: '{"theme":"light"}' }, preferenceCoverage: [...alwaysCoveredPreferenceKeys] });
       return { status: ready(scopes), operation: { id: clientId, scopes, client: { hosts: [], preferences: { [appKey]: '{"theme":"dark"}' } } } };
     },
-    acknowledge: async (input) => { assert.deepEqual(input.client, { hosts: [], preferences: { [appKey]: '{"theme":"dark"}' }, preferenceCoverage: [...preferenceKeys] }); return ready(scopes); },
+    acknowledge: async (input) => { assert.deepEqual(input.client, { hosts: [], preferences: { [appKey]: '{"theme":"dark"}' }, preferenceCoverage: [...alwaysCoveredPreferenceKeys] }); return ready(scopes); },
   }, () => storage, null, clientId);
   await client.synchronize();
   assert.equal(client.getSnapshot().status.state, "ready");
@@ -100,7 +100,7 @@ test("scope configuration captures only the new selection before cloud-first syn
   const client = new AutoClient({
     status: async () => ready(scopes), enable: async () => ready(scopes), disable: async () => offStatus,
     tick: async (input) => { order.push(scopes.preferences ? "new tick" : "old tick"); assert.deepEqual(input.client.hosts, []); return { status: ready(scopes), operation: null }; },
-    configure: async (input) => { order.push("configure"); assert.deepEqual(input.client, { hosts: [], preferences: { [appKey]: '{"theme":"local"}' }, preferenceCoverage: [...preferenceKeys] }); scopes = input.scopes as AutoScopes; return ready(scopes); },
+    configure: async (input) => { order.push("configure"); assert.deepEqual(input.client, { hosts: [], preferences: { [appKey]: '{"theme":"local"}' }, preferenceCoverage: [...alwaysCoveredPreferenceKeys] }); scopes = input.scopes as AutoScopes; return ready(scopes); },
     acknowledge: async () => ready(scopes),
   }, () => storage, null, clientId);
   await client.configure(selected);
@@ -157,7 +157,7 @@ test("new-only scope capture excludes valid removed hosts from configure and lat
   let configured = 0;
   const client = new AutoClient({
     status: async () => ready(scopes), enable: async () => ready(scopes), disable: async () => offStatus,
-    configure: async (input) => { configured++; assert.deepEqual(input.client, { hosts: [], preferences: { [appKey]: '{"theme":"local"}' }, preferenceCoverage: [...preferenceKeys] }); scopes = input.scopes as AutoScopes; return ready(scopes); },
+    configure: async (input) => { configured++; assert.deepEqual(input.client, { hosts: [], preferences: { [appKey]: '{"theme":"local"}' }, preferenceCoverage: [...alwaysCoveredPreferenceKeys] }); scopes = input.scopes as AutoScopes; return ready(scopes); },
     tick: async (input) => { assert.deepEqual(scopes, selected); assert.deepEqual(input.client.hosts, []); return { status: ready(scopes), operation: null }; },
     acknowledge: async () => ready(scopes),
   }, () => storage, null, clientId);

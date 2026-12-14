@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { capture, hostKey, restore, type StorageAdapter } from "../client/storage";
-import { clientContent, filterSnapshot, offStatus, selectClient, stableString } from "../shared/automation";
-import { preferenceKeys, type ClientState, type Snapshot } from "../shared/model";
+import { clientContent, filterSnapshot, mergeSnapshot, offStatus, selectClient, stableString } from "../shared/automation";
+import { alwaysCoveredPreferenceKeys, type ClientState, type Snapshot } from "../shared/model";
 import { decrypt, encrypt } from "../server/crypto";
 
 const appKey = "@paseo:app-settings";
@@ -38,7 +38,7 @@ test("capture includes persistent sidebar values and their declared coverage wit
   for (const key of excluded) storage.values.set(key, "private transient value");
   const current = capture(storage, preferencesOnly);
   assert.deepEqual(current.preferences, sidebarValues("source"));
-  assert.deepEqual([...current.preferenceCoverage ?? []].sort(), [...preferenceKeys].sort());
+  assert.deepEqual([...current.preferenceCoverage ?? []].sort(), [...alwaysCoveredPreferenceKeys].sort());
   for (const key of sidebarKeys) assert.ok(current.preferenceCoverage?.includes(key));
   for (const key of excluded) { assert.equal(storage.reads.includes(key), false); assert.equal(key in current.preferences, false); }
 });
@@ -68,6 +68,47 @@ test("legacy backups preserve unsupported sidebar keys while retaining the previ
   for (const key of sidebarKeys) assert.equal(target.values.get(key), before.get(key));
   assert.equal(target.values.get(appKey), legacy.preferences[appKey]);
   assert.equal(target.values.has("@paseo:preferred-editor"), false);
+});
+
+test("provider mode defaults survive older snapshots and propagate explicit changes and resets", () => {
+  const key = "@paseo:create-agent-default-modes";
+  const source = storageWith("source");
+  const target = storageWith("target");
+  target.values.set("paseo-drafts", "local draft");
+  const snapshot = (client: ClientState): Snapshot => ({
+    version: 3, createdAt: "2026-12-10T00:00:00.000Z", device: "fixture", client, config: {}, plugins: [], scopes: preferencesOnly,
+  });
+  const initial = JSON.stringify({ claude: "bypassPermissions", codex: "full-access" });
+  source.values.set(key, initial);
+  const created = capture(source, preferencesOnly);
+  assert.equal(created.preferences[key], initial);
+  assert.ok(created.preferenceCoverage?.includes(key));
+  restore(target, created, { merge: false, hosts: false });
+  assert.equal(target.values.get(key), initial);
+
+  const changed = JSON.stringify({ codex: "auto-review" });
+  source.values.set(key, changed);
+  let cloud = mergeSnapshot(snapshot(created), snapshot(capture(source, preferencesOnly)), preferencesOnly);
+  assert.equal(cloud.client.preferences[key], changed);
+  restore(target, cloud.client, { merge: false, hosts: false });
+  const older = capture(storageWith("older"), preferencesOnly);
+  assert.equal(older.preferenceCoverage?.includes(key), false);
+  for (const client of [older, { hosts: [], preferences: older.preferences }]) {
+    restore(target, client, { merge: false, hosts: false });
+    assert.equal(target.values.get(key), changed);
+    cloud = mergeSnapshot(cloud, snapshot(client), preferencesOnly);
+    assert.equal(cloud.client.preferences[key], changed);
+    assert.equal(cloud.client.preferences["sidebar-view"], older.preferences["sidebar-view"]);
+  }
+
+  source.values.set(key, "{}");
+  const reset = capture(source, preferencesOnly);
+  assert.ok(reset.preferenceCoverage?.includes(key));
+  cloud = mergeSnapshot(cloud, snapshot(reset), preferencesOnly);
+  restore(target, cloud.client, { merge: false, hosts: false });
+  assert.equal(capture(target, preferencesOnly).preferences[key], "{}");
+  assert.equal(target.values.get("sidebar-view"), source.values.get("sidebar-view"));
+  assert.equal(target.values.get("paseo-drafts"), "local draft");
 });
 
 test("a legacy backup that actually supplies a sidebar key applies it without deleting other newly supported keys", () => {

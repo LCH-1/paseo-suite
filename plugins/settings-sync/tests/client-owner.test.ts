@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { AutoClient, clientIdKey } from "../client/automation";
 import { capture, hostKey, type StorageAdapter } from "../client/storage";
 import { offStatus, type AutoStatus } from "../shared/automation";
-import { preferenceKeys } from "../shared/model";
+import { alwaysCoveredPreferenceKeys } from "../shared/model";
 
 class MemoryStorage implements StorageAdapter {
   values = new Map<string, string>();
@@ -30,7 +30,7 @@ test("app identity persists as a raw UUID across plugin instances and stays outs
   const second = new AutoClient(transport, () => storage, null);
   await second.synchronize();
   assert.equal(storage.getItem(clientIdKey), identity);
-  assert.deepEqual(capture(storage), { hosts: [], preferences: {}, hostSettings: { hosts: [], order: null }, preferenceCoverage: [...preferenceKeys] });
+  assert.deepEqual(capture(storage), { hosts: [], preferences: {}, hostSettings: { hosts: [], order: null }, preferenceCoverage: [...alwaysCoveredPreferenceKeys] });
   second.dispose();
 });
 
@@ -64,13 +64,13 @@ test("only the assigned app sends its identity with restore and acknowledgement"
   const client = new AutoClient({
     status: async () => ready(firstId), enable: async () => ready(firstId), disable: async () => offStatus,
     tick: async (input) => { assert.equal(input.clientId, firstId); ticks++; return { status: ready(firstId), operation: { id: firstId, client: desired } }; },
-    acknowledge: async (input) => { assert.equal(input.clientId, firstId); assert.deepEqual(input.client, { ...desired, hostSettings: { hosts: [], order: null }, preferenceCoverage: [...preferenceKeys] }); acknowledgements++; return ready(firstId); },
+    acknowledge: async (input) => { assert.equal(input.clientId, firstId); assert.deepEqual(input.client, { ...desired, hostSettings: { hosts: [], order: null }, preferenceCoverage: [...alwaysCoveredPreferenceKeys] }); acknowledgements++; return ready(firstId); },
   }, () => storage, null, firstId);
   await client.synchronize();
   assert.equal(client.getSnapshot().owned, true);
   assert.equal(ticks, 1);
   assert.equal(acknowledgements, 1);
-  assert.deepEqual(capture(storage), { ...desired, hostSettings: { hosts: [], order: null }, preferenceCoverage: [...preferenceKeys] });
+  assert.deepEqual(capture(storage), { ...desired, hostSettings: { hosts: [], order: null }, preferenceCoverage: [...alwaysCoveredPreferenceKeys] });
   client.dispose();
 });
 
@@ -83,7 +83,7 @@ test("an ownership change during a tick prevents the returned operation from rea
   }, () => storage, null, firstId);
   await client.synchronize();
   assert.equal(client.getSnapshot().owned, false);
-  assert.deepEqual(capture(storage), { hosts: [], preferences: {}, hostSettings: { hosts: [], order: null }, preferenceCoverage: [...preferenceKeys] });
+  assert.deepEqual(capture(storage), { hosts: [], preferences: {}, hostSettings: { hosts: [], order: null }, preferenceCoverage: [...alwaysCoveredPreferenceKeys] });
   client.dispose();
 });
 

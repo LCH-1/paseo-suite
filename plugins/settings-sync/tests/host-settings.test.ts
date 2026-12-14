@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { capture, hostKey, restore, type StorageAdapter } from "../client/storage";
 import { hostOrderKey, hostPresentationKey, hostPresentationCacheSchema, hostSettingsSchema, type HostSettings } from "../shared/host-settings";
-import { legacyPreferenceKeys, preferenceKeys, type ClientState } from "../shared/model";
+import { legacyPreferenceKeys, alwaysCoveredPreferenceKeys, type ClientState } from "../shared/model";
 import { clientContent, offStatus, replacePortableClient } from "../shared/automation";
 
 class MemoryStorage implements StorageAdapter {
@@ -28,7 +28,7 @@ test("capture includes local host presentation and order without exporting machi
   assert.equal(JSON.stringify(result.hostSettings).includes("private"), false);
   assert.deepEqual(result.hosts.map((host) => host.serverId), ["remote"]);
   assert.deepEqual(result.localHostIds, ["local:desktop"]);
-  assert.deepEqual(result.preferenceCoverage, [...preferenceKeys]);
+  assert.deepEqual(result.preferenceCoverage, [...alwaysCoveredPreferenceKeys]);
   assert.equal(hostOrderKey in result.preferences, false);
   assert.deepEqual(storage.values, before);
 });
