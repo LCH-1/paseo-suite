@@ -434,7 +434,7 @@ test("marker 없는 실패 lease는 다른 구 owner가 남아 있어도 새 코
   const current = h.lease!;
   await current.ready;
   assert.notEqual(current, legacy.lease);
-  assert.equal(current.version, 15);
+  assert.equal(current.version, 16);
   assert.equal(h.fetches, 1);
   assert.equal(legacy.signal.aborted, true);
   assert.notEqual(h.modules[901].useAgentFormState, h.originalForm);
@@ -526,7 +526,7 @@ test("lease 13을 새 메뉴 lease로 교체하고 늦게 해제되는 owner를 
   const release = contribute(),
     current = h.lease!;
   await current.ready;
-  assert.equal(current.version, 15);
+  assert.equal(current.version, 16);
   assert.equal(old.signal.aborted, true);
   old.first();
   old.second();
@@ -536,7 +536,7 @@ test("lease 13을 새 메뉴 lease로 교체하고 늦게 해제되는 owner를 
   assert.equal(h.modules[901].useAgentFormState, h.originalForm);
 });
 
-test("lease 14의 호스트가 남아 있어도 모델 보정 구독은 새 버전 하나만 유지한다", async (t) => {
+test("lease 15의 호스트가 남아 있어도 모델 보정 구독은 새 버전 하나만 유지한다", async (t) => {
   const h = harness(t);
   const listeners = new Set<() => void>();
   h.modules[208].useSessionStore.subscribe = (listener: () => void) => {
@@ -547,7 +547,7 @@ test("lease 14의 호스트가 남아 있어도 모델 보정 구독은 새 버�
   const second = contribute();
   const previous = h.lease!;
   await previous.ready;
-  previous.version = 14;
+  previous.version = 15;
   assert.equal(listeners.size, 1);
   const [oldListener] = listeners;
 
@@ -555,7 +555,7 @@ test("lease 14의 호스트가 남아 있어도 모델 보정 구독은 새 버�
   const current = h.lease!;
   await current.ready;
   assert.notEqual(current, previous);
-  assert.equal(current.version, 15);
+  assert.equal(current.version, 16);
   assert.equal(listeners.has(oldListener), false);
   assert.equal(listeners.size, 1);
   release();

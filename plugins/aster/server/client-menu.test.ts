@@ -144,6 +144,31 @@ test("모델 브라우저는 활성 호스트의 구버전만 숨기고 기존 �
     const remote = { ...options, serverId: "other" };
     assert.equal(browser.useModelBrowser(remote), remote);
     assert.equal(orderProviderModels(result.providers), result.providers);
+
+    const newAstra = { modelId: "gpt-6.3-astra" };
+    const codexSelection = providers[1].modelSelection;
+    const upgraded = {
+      ...options,
+      selectedModel: "gpt-6.2-astra",
+      providers: [
+        {
+          ...providers[1],
+          modelSelection: {
+            ...codexSelection,
+            rows: [newAstra, ...codexSelection.rows],
+          },
+        },
+      ],
+    };
+    const upgradedResult = browser.useModelBrowser(upgraded);
+    assert.deepEqual(
+      upgradedResult.providers[0].modelSelection.rows.map((r) => r.modelId),
+      ["gpt-6.3-astra", "gpt-6.2-sol", "custom"],
+    );
+    assert.equal(upgradedResult.providers[0].modelSelection.rows[0], newAstra);
+    assert.equal(upgradedResult.selectedModel, "gpt-6.2-astra");
+    assert.equal(upgradedResult.onSelect, upgraded.onSelect);
+    assert.equal(received.at(-1), upgraded);
   } finally {
     dispose();
   }
@@ -563,6 +588,11 @@ test("세션 설정 드롭다운도 같은 모델 필터를 쓰고 현재 값과
           "custom",
         ],
         ["", "gpt-6.2-sol", "gpt-6.2-astra", "custom"],
+      ],
+      [
+        "codex",
+        ["", "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra"],
+        ["", "gpt-6.3-astra", "gpt-6.2-sol"],
       ],
       [
         "claude",

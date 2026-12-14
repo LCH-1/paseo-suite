@@ -70,7 +70,13 @@ export function selectableModels<T>(
 ): T[] {
   let rows = original;
   if (provider === "codex") {
-    rows = original.filter((row) => !retiredCodexModels.has(modelId(row)));
+    const hasAstra63 = original.some((row) => modelId(row) === "gpt-6.3-astra");
+    rows = original.filter((row) => {
+      const id = modelId(row);
+      return (
+        !retiredCodexModels.has(id) && !(hasAstra63 && id === "gpt-6.2-astra")
+      );
+    });
   } else if (provider === "claude") {
     const latest = new Map<string, number>();
     for (const row of original) {

@@ -11,7 +11,7 @@ interface MenuLease {
   retry?(): void;
   dispose(): void;
 }
-const menuVersion = 15;
+const menuVersion = 16;
 
 export function contributeMenu() {
   const runtime = globalThis as typeof globalThis & {
