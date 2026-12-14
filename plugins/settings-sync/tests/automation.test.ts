@@ -14,7 +14,7 @@ import { verifyPlugins } from "../server/plugin-runtime";
 import { AutoClient } from "../client/automation";
 import { capture, hostKey, type StorageAdapter } from "../client/storage";
 import { offStatus } from "../shared/automation";
-import { preferenceKeys, type ClientState, type Snapshot, type PluginBackup } from "../shared/model";
+import { alwaysCoveredPreferenceKeys, type ClientState, type Snapshot, type PluginBackup } from "../shared/model";
 
 const password = "synthetic automation password";
 const scopes = { config: true, plugins: true };
@@ -288,12 +288,12 @@ test("client restores hosts/theme, acknowledges actual storage and marks one win
   const client = new AutoClient({
     status: async () => ready, enable: async () => ready, disable: async () => offStatus,
     tick: async () => ({ status: ready, operation: pending ? { id: crypto.randomUUID(), client: sourceClient() } : null }),
-    acknowledge: async (input) => { assert.deepEqual(input.client, { ...sourceClient(), preferenceCoverage: [...preferenceKeys], hostSettings: { hosts: [{ serverId: "local:target" }, { serverId: "remote-example", label: "remote" }], order: null }, localHostIds: ["local:target"] }); acknowledged++; pending = false; return ready; },
+    acknowledge: async (input) => { assert.deepEqual(input.client, { ...sourceClient(), preferenceCoverage: [...alwaysCoveredPreferenceKeys], hostSettings: { hosts: [{ serverId: "local:target" }, { serverId: "remote-example", label: "remote" }], order: null }, localHostIds: ["local:target"] }); acknowledged++; pending = false; return ready; },
   }, () => storage, null, clientId);
   await client.synchronize();
   assert.equal(acknowledged, 1); assert.equal(client.getSnapshot().needsReload, true);
   assert.equal(JSON.parse(values.get(hostKey)!).length, 2);
-  assert.deepEqual(capture(storage), { ...sourceClient(), preferenceCoverage: [...preferenceKeys], hostSettings: { hosts: [{ serverId: "local:target" }, { serverId: "remote-example", label: "remote" }], order: null }, localHostIds: ["local:target"] });
+  assert.deepEqual(capture(storage), { ...sourceClient(), preferenceCoverage: [...alwaysCoveredPreferenceKeys], hostSettings: { hosts: [{ serverId: "local:target" }, { serverId: "remote-example", label: "remote" }], order: null }, localHostIds: ["local:target"] });
   await client.synchronize(); assert.equal(acknowledged, 1);
   client.dispose();
 });

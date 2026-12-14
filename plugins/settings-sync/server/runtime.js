@@ -409,12 +409,14 @@ var legacyPreferenceKeys = [
   "@paseo:preferred-editor",
   "@paseo:changes-preferences"
 ];
-var preferenceKeys = [
+var alwaysCoveredPreferenceKeys = [
   ...legacyPreferenceKeys,
   "sidebar-view",
   "sidebar-collapsed-sections",
   "sidebar-project-workspace-order"
 ];
+var defaultModesPreferenceKey = "@paseo:create-agent-default-modes";
+var preferenceKeys = [...alwaysCoveredPreferenceKeys, defaultModesPreferenceKey];
 function pickConfig(config) {
   const nested = { metadataGeneration: ["providers"], browserTools: ["enabled"], mcp: ["injectIntoAgents"] };
   return Object.fromEntries(portableConfigKeys.flatMap((key) => {

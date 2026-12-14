@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { capture, hostKey, restore, type StorageAdapter } from "../client/storage";
-import { preferenceKeys, type ClientState } from "../shared/model";
+import { alwaysCoveredPreferenceKeys, type ClientState } from "../shared/model";
 import { AutoClient } from "../client/automation";
 import { offStatus } from "../shared/automation";
 
@@ -38,7 +38,7 @@ test("authoritative restore propagates host and connection deletion while preser
   storage.setItem("@paseo:machine-private", "preserved");
   const incoming = { hosts: [host("shared", [remote("kept")])], preferences: { "@paseo:app-settings": '{"theme":"dark"}' } };
   restore(storage, incoming, { merge: false });
-  assert.deepEqual(capture(storage), { ...incoming, preferenceCoverage: [...preferenceKeys], hostSettings: { hosts: [{ serverId: "local:machine" }, { serverId: "shared", label: "shared" }, { serverId: "removed-remote", label: "removed-remote" }], order: null }, localHostIds: ["local:machine", "removed-remote"] });
+  assert.deepEqual(capture(storage), { ...incoming, preferenceCoverage: [...alwaysCoveredPreferenceKeys], hostSettings: { hosts: [{ serverId: "local:machine" }, { serverId: "shared", label: "shared" }, { serverId: "removed-remote", label: "removed-remote" }], order: null }, localHostIds: ["local:machine", "removed-remote"] });
   const stored: ClientState["hosts"] = JSON.parse(storage.getItem(hostKey)!);
   assert.deepEqual(stored.find((entry) => entry.serverId === localHost.serverId), localHost);
   assert.deepEqual(stored.find((entry) => entry.serverId === "shared")!.connections.map((entry) => entry.id), ["loopback", "pipe", "kept"]);
@@ -89,7 +89,7 @@ test("automatic restore refreshes once after completion without a settings scree
   const client = new AutoClient({
     status: async () => ready, enable: async () => ready, disable: async () => offStatus,
     tick: async () => ({ status: ready, operation: pending ? { id: "operation", client: desired } : null }),
-    acknowledge: async ({ client: actual }) => { assert.deepEqual(actual, { ...desired, preferenceCoverage: [...preferenceKeys], hostSettings: { hosts: [{ serverId: "incoming", label: "incoming" }], order: null } }); pending = false; return ready; },
+    acknowledge: async ({ client: actual }) => { assert.deepEqual(actual, { ...desired, preferenceCoverage: [...alwaysCoveredPreferenceKeys], hostSettings: { hosts: [{ serverId: "incoming", label: "incoming" }], order: null } }); pending = false; return ready; },
   }, () => storage, () => { reloads++; }, testClientId);
   await client.synchronize();
   assert.equal(reloads, 0);

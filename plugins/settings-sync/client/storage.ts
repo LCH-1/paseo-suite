@@ -1,4 +1,4 @@
-import { clientStateSchema, legacyPreferenceKeys, preferenceKeys, type ClientState } from "../shared/model";
+import { alwaysCoveredPreferenceKeys, clientStateSchema, defaultModesPreferenceKey, legacyPreferenceKeys, preferenceKeys, type ClientState } from "../shared/model";
 import { portableState } from "../shared/portable";
 import { mergeClients, normalizeScopes, offStatus, replacePortableClient, selectClient, type AutoScopesInput } from "../shared/automation";
 import { applyHostSettings, captureHostSettings, hostOrderKey, hostPresentationKey, mergeHostSettings, serializeHostPresentationCache } from "../shared/host-settings";
@@ -21,10 +21,12 @@ export function capture(storage: StorageAdapter, scopes: AutoScopesInput = offSt
     if (value === null) return [];
     return [[key, value]];
   })) : {};
+  // Older Core versions never create the mode key. An explicit reset stores "{}".
+  const coverage = defaultModesPreferenceKey in preferences ? preferenceKeys : alwaysCoveredPreferenceKeys;
   const state = portableState(clientStateSchema.parse(selectClient({
     hosts, preferences,
     ...(selected.hosts ? { hostSettings: captureHostSettings(hosts, storage.getItem(hostOrderKey), storage.getItem(hostPresentationKey)) } : {}),
-    ...(selected.preferences ? { preferenceCoverage: [...preferenceKeys] } : {}),
+    ...(selected.preferences ? { preferenceCoverage: [...coverage] } : {}),
   }, selected)));
   const portableIds = new Set(state.hosts.map((host) => host.serverId));
   const localHostIds = hosts.filter((host) => !portableIds.has(host.serverId)).map((host) => host.serverId);

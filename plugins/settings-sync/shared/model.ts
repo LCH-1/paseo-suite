@@ -59,10 +59,13 @@ export const legacyPreferenceKeys = [
   "@paseo:preferred-editor", "@paseo:changes-preferences",
 ] as const;
 
-export const preferenceKeys = [
+export const alwaysCoveredPreferenceKeys = [
   ...legacyPreferenceKeys,
   "sidebar-view", "sidebar-collapsed-sections", "sidebar-project-workspace-order",
 ] as const;
+
+export const defaultModesPreferenceKey = "@paseo:create-agent-default-modes";
+export const preferenceKeys = [...alwaysCoveredPreferenceKeys, defaultModesPreferenceKey] as const;
 
 export function pickConfig(config: Record<string, unknown>) {
   const nested = { metadataGeneration: ["providers"], browserTools: ["enabled"], mcp: ["injectIntoAgents"] } as const;

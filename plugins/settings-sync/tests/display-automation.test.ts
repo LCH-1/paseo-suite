@@ -10,7 +10,7 @@ import { decrypt, decryptLocal, encrypt, encryptLocal } from "../server/crypto";
 import { Environment } from "../server/environment";
 import type { GitHubVault } from "../server/github";
 import { clientContent, filterSnapshot, mergeClients, mergeSnapshot, normalizeScopes, replacePortableClient, selectClient, stableString, type AutoScopesInput } from "../shared/automation";
-import { legacyPreferenceKeys, preferenceKeys, type ClientState, type Snapshot } from "../shared/model";
+import { legacyPreferenceKeys, alwaysCoveredPreferenceKeys, type ClientState, type Snapshot } from "../shared/model";
 import { portableState } from "../shared/portable";
 import { capture, hostKey, restore, type StorageAdapter } from "../client/storage";
 import { hostOrderKey, hostPresentationKey, serializeHostPresentationCache } from "../shared/host-settings";
@@ -20,7 +20,7 @@ const scopes = normalizeScopes({ config: false, plugins: false, providers: false
 const api = {} as PluginHandlerContext["paseo"];
 const host = (id: string, label = id): ClientState["hosts"][number] => ({ serverId: id, label, connections: [{ id: `${id}-relay`, type: "relay", relayEndpoint: "synthetic.invalid:443", daemonPublicKeyB64: "synthetic" }], preferredConnectionId: `${id}-relay` });
 const legacy = (): ClientState => ({ hosts: [host("srv_a"), host("srv_b")], preferences: { "@paseo:app-settings": '{"theme":"dark"}' } });
-const display = (): ClientState => ({ ...legacy(), hostSettings: { hosts: [{ serverId: "srv_a", label: "Host A" }, { serverId: "srv_b", label: "Host B" }], order: ["srv_b", "srv_a"] }, preferenceCoverage: [...preferenceKeys], preferences: { ...legacy().preferences, "sidebar-view": '{"state":{"groupMode":"host"},"version":8}' } });
+const display = (): ClientState => ({ ...legacy(), hostSettings: { hosts: [{ serverId: "srv_a", label: "Host A" }, { serverId: "srv_b", label: "Host B" }], order: ["srv_b", "srv_a"] }, preferenceCoverage: [...alwaysCoveredPreferenceKeys], preferences: { ...legacy().preferences, "sidebar-view": '{"state":{"groupMode":"host"},"version":8}' } });
 const snapshot = (client: ClientState, version: Snapshot["version"] = 1): Snapshot => ({ version, createdAt: "2026-10-26T00:00:00.000Z", device: "synthetic", client, config: {}, plugins: [], scopes });
 
 class MemoryVault {
@@ -112,7 +112,7 @@ test("legacy incoming applies provided names while preserving display order and 
   assert.equal(restored.preferences["sidebar-view"], current.preferences["sidebar-view"]);
   assert.equal(restored.hosts[0].label, "srv_a");
   assert.equal(restored.hostSettings!.hosts[0].label, "srv_a");
-  const covered = replacePortableClient(current, { ...legacy(), preferenceCoverage: [...preferenceKeys] });
+  const covered = replacePortableClient(current, { ...legacy(), preferenceCoverage: [...alwaysCoveredPreferenceKeys] });
   assert.equal(covered.preferences["sidebar-view"], undefined);
   const reset = replacePortableClient(current, { ...legacy(), hostSettings: { hosts: [...current.hostSettings!.hosts].reverse(), order: null } });
   assert.equal(reset.hostSettings!.order, null);
@@ -137,7 +137,7 @@ test("partial publication preserves cloud availability, uncovered values and max
   assert.deepEqual(merged.client.hostSettings!.order, base.client.hostSettings!.order);
   assert.equal(merged.client.hostSettings!.hosts[0].label, current.client.hosts[0].label);
   assert.equal(merged.client.preferences["sidebar-view"], base.client.preferences["sidebar-view"]);
-  assert.deepEqual(new Set(merged.client.preferenceCoverage), new Set(preferenceKeys));
+  assert.deepEqual(new Set(merged.client.preferenceCoverage), new Set(alwaysCoveredPreferenceKeys));
   const excluded = mergeSnapshot(base, current, { ...scopes, hosts: false, preferences: false });
   assert.deepEqual(excluded.client, base.client);
   assert.equal(mergeSnapshot(snapshot(legacy(), 2), snapshot(display()), scopes).version, 3);
@@ -239,7 +239,7 @@ test("server pending restoration preserves target-only registered metadata, remo
     assert.equal(before.hosts.some((entry) => entry.serverId === "srv_target_only"), false);
     await f.auto.tick(before, api);
     assert.equal((await decrypt(f.vault.raw!, password)).client.localHostIds, undefined);
-    const incoming: ClientState = { hosts: [host("shared", "Cloud name")], preferences: {}, preferenceCoverage: [...preferenceKeys], hostSettings: { hosts: [{ serverId: "shared", label: "Cloud name" }], order: null } };
+    const incoming: ClientState = { hosts: [host("shared", "Cloud name")], preferences: {}, preferenceCoverage: [...alwaysCoveredPreferenceKeys], hostSettings: { hosts: [{ serverId: "shared", label: "Cloud name" }], order: null } };
     await f.vault.write(await encrypt(snapshot(incoming, 3), password), f.vault.sha);
     const result = await f.auto.tick(before, api);
     assert.ok(result.operation);
