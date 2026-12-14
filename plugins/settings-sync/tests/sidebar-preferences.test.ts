@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { capture, hostKey, restore, type StorageAdapter } from "../client/storage";
 import { clientContent, filterSnapshot, mergeSnapshot, offStatus, selectClient, stableString } from "../shared/automation";
-import { alwaysCoveredPreferenceKeys, type ClientState, type Snapshot } from "../shared/model";
+import { alwaysCoveredPreferenceKeys, defaultModesPreferenceKey, type ClientState, type Snapshot } from "../shared/model";
 import { decrypt, encrypt } from "../server/crypto";
 
 const appKey = "@paseo:app-settings";
@@ -31,6 +31,26 @@ function storageWith(label: string) {
   storage.values.set(hostKey, "[]");
   return storage;
 }
+
+test("encrypted sync restores both provider preferences and their explicit defaults", async () => {
+  const source = new MemoryStorage();
+  const target = new MemoryStorage();
+  const formKey = "@paseo:create-agent-preferences";
+  const modes = { claude: "bypassPermissions", codex: "full-access" };
+  const preferences = { provider: "claude", providerPreferences: { claude: { mode: modes.claude }, codex: { mode: modes.codex } } };
+  source.setItem(formKey, JSON.stringify(preferences));
+  source.setItem(defaultModesPreferenceKey, JSON.stringify(modes));
+  const snapshot: Snapshot = {
+    version: 3, createdAt: "2026-12-14T00:00:00.000Z", device: "mode test",
+    client: capture(source, preferencesOnly), config: {}, plugins: [], scopes: preferencesOnly,
+  };
+  const password = "synthetic access mode backup password";
+  const encrypted = await encrypt(snapshot, password);
+  assert.equal(encrypted.includes(defaultModesPreferenceKey), false);
+  restore(target, (await decrypt(encrypted, password)).client, { hosts: false, merge: false });
+  assert.equal(target.getItem(formKey), JSON.stringify(preferences));
+  assert.equal(target.getItem(defaultModesPreferenceKey), JSON.stringify(modes));
+});
 
 test("capture includes persistent sidebar values and their declared coverage without collecting active UI state", () => {
   const storage = storageWith("source");
