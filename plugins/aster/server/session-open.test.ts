@@ -29,7 +29,7 @@ async function openFixture(
     | "two-available"
     | "fable",
   /** Where the login change marker is read, as the real reader does; none never changes. */
-  options: { revisionHome?: string } = {},
+  options: { revisionHome?: string; reloadAcknowledgementMs?: number } = {},
 ) {
   const now = Date.now();
   const recovered = {
@@ -330,7 +330,7 @@ async function openFixture(
     env: { ASTER_ACCOUNT_ID: fixtureAccount.id },
   };
   const reloads: PluginSessionOpenRequest[] = [];
-  shared.reload = async (_command, args: any) => {
+  shared.reload = async (_command, args: any, _signal, timeout) => {
     assert.deepEqual(args.slice(0, 2), ["agent", "reload"]);
     const opened = await hook(
       {
@@ -344,6 +344,13 @@ async function openFixture(
       context,
     );
     if (opened) reloads.push(opened);
+    if (options.reloadAcknowledgementMs !== undefined) {
+      assert.equal(typeof timeout, "number");
+      assert.ok(
+        (timeout as number) >= options.reloadAcknowledgementMs,
+        "The CLI must still be listening when Core acknowledges the reload",
+      );
+    }
     return "{}";
   };
   const logs: string[] = [];
@@ -1030,8 +1037,10 @@ test("갱신된 로그인은 유휴 대화에 한 번만 반영하고 진행 중
   }
 });
 
-test("이어가기 설정을 켠 경우에만 한도 전환 뒤 이어가기 메시지를 한 번 보낸다", async (t) => {
-  const fixture = await openFixture("two-available");
+test("대화 기록 복원에 10초 넘게 걸려도 한도 전환 뒤 이어가기 메시지를 한 번 보낸다", async (t) => {
+  const fixture = await openFixture("two-available", {
+    reloadAcknowledgementMs: 12_000,
+  });
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   try {
     fixture.setSettings({ continueAfterLimitSwitch: true });

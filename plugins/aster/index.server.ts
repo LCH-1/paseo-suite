@@ -1280,7 +1280,9 @@ export default function contribute(server: PluginServerContext) {
             settings.command,
             ["agent", "reload", agent.id, "--json", "--home", paseoHome],
             signal,
-            10_000,
+            // Core acknowledges after rehydrating the transcript. Let the CLI
+            // finish its 60-second RPC, with time to start and connect.
+            80_000,
           );
         } finally {
           refreshing.delete(agent.id);
