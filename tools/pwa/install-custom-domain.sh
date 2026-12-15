@@ -68,7 +68,16 @@ case "$action" in
       systemctl daemon-reload
       systemctl restart "$dns"
       for name in im.ade.ee and.ade.ee "$domain"; do
-        [[ $(dig +short +time=2 +tries=2 "@$address" "$name" A) == "$address" ]]
+        result=
+        for attempt in {1..10}; do
+          result=$(dig +short +time=1 +tries=1 "@$address" "$name" A || :)
+          [[ $result == "$address" ]] && break
+          sleep 0.25
+        done
+        if [[ $result != "$address" ]]; then
+          echo "The private DNS resolver did not answer for $name" >&2
+          exit 1
+        fi
       done
       trap - EXIT
     fi
