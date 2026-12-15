@@ -23,6 +23,7 @@ server {
     if ($paseo_tailnet_peer = 0) { return 403; }
     if ($host != paseo.ade.ee) { return 421; }
 
+    proxy_buffering off;
     proxy_hide_header Content-Security-Policy;
     proxy_hide_header X-Content-Type-Options;
     proxy_hide_header Referrer-Policy;
