@@ -26,16 +26,16 @@ IDENTITY = {"Node": {"StableID": "n-test", "User": 42}, "UserProfile": {"ID": 42
 
 
 class ProvisionTests(unittest.TestCase):
-    def response(self, *, method="POST", path="/", overrides=None, body=b"{}", identity=IDENTITY):
+    def response(self, *, method="POST", path="/", origin=ORIGIN, overrides=None, body=b"{}", identity=IDENTITY):
         headers = {
-            "Origin": ORIGIN, "X-Paseo-Managed": "1", "X-Forwarded-Host": ORIGIN[8:],
+            "Origin": origin, "X-Paseo-Managed": "1", "X-Forwarded-Host": origin[8:],
             "X-Forwarded-Proto": "https", "Content-Type": "application/json",
             "X-Forwarded-For": "100.64.10.20", "Content-Length": str(len(body)),
         }
         headers.update(overrides or {})
         msg = f"{method} {path} HTTP/1.0\r\n"
         msg += "".join(f"{name}: {val}\r\n" for name, val in headers.items() if val is not None)
-        server = SimpleNamespace(config=(ORIGIN, {("n-test", "42")}, REPLY))
+        server = SimpleNamespace(config=(origin, {("n-test", "42")}, REPLY))
         client, backend = socket.socketpair()
         with client, backend, patch.object(managed, "whois", return_value=identity) as lookup:
             client.sendall(msg.encode() + b"\r\n" + body)
@@ -55,6 +55,16 @@ class ProvisionTests(unittest.TestCase):
         self.assertIn(b"Cache-Control: private, no-store", result)
         self.assertEqual(lookups, 1)
         self.assertEqual(log.strip(), "Managed hosts served")
+
+    def test_custom_origin_keeps_the_existing_device_and_origin_checks(self):
+        result, lookups, _ = self.response(origin=managed.CUSTOM_ORIGIN)
+        self.assertIn(b" 200 ", result.splitlines()[0])
+        self.assertEqual(lookups, 1)
+        result, lookups, _ = self.response(origin=managed.CUSTOM_ORIGIN, overrides={"Origin": ORIGIN})
+        self.assertIn(b" 403 ", result.splitlines()[0])
+        self.assertEqual(lookups, 0)
+        result, _, _ = self.response(origin=managed.CUSTOM_ORIGIN, identity={})
+        self.assertIn(b" 403 ", result.splitlines()[0])
 
     def test_read_and_preflight_methods_return_method_not_allowed_without_data(self):
         for method in ["GET", "HEAD", "OPTIONS"]:
@@ -144,10 +154,12 @@ class ProvisionTests(unittest.TestCase):
 
     def test_reject_nonroot_peer_even_with_local_access_to_socket(self):
         with patch.object(socket, "SO_PEERCRED", 17, create=True):
-            for uid in [0, 1000, 65534]:
-                peer = Mock()
-                peer.getsockopt.return_value = struct.pack("3i", 100, uid, uid)
-                self.assertEqual(managed.ManagedServer.verify_request(None, peer, None), uid == 0)
+            for proxy_uid in (0, 101):
+                server = managed.ManagedServer(Mock(), None, proxy_uid)
+                for uid in (0, 101, 1000, 65534):
+                    peer = Mock()
+                    peer.getsockopt.return_value = struct.pack("3i", 100, uid, uid)
+                    self.assertEqual(server.verify_request(peer, None), uid == proxy_uid)
 
 
 if __name__ == "__main__":
