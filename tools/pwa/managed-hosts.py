@@ -13,6 +13,8 @@ import struct
 import subprocess
 from pathlib import Path
 
+CUSTOM_ORIGIN = "https://paseo.ade.ee"
+
 
 def read_config(path):
     config = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -76,10 +78,11 @@ class ManagedServer(socketserver.TCPServer):
 
     # systemd owns binding and listening; use the supplied Unix stream socket
     # directly and serve HTTP with the standard library's stream-server loop.
-    def __init__(self, listener, config):
+    def __init__(self, listener, config, proxy_uid=0):
         socketserver.BaseServer.__init__(self, listener.getsockname(), Handler)
         self.socket = listener
         self.config = config
+        self.proxy_uid = proxy_uid
 
     def serve_until_idle(self):
         # handle_request sleeps on the systemd listener until the next connection
@@ -93,11 +96,11 @@ class ManagedServer(socketserver.TCPServer):
         self.idle = True
 
     def verify_request(self, request, client_address):
-        # A loopback connection is not proof of origin. Only root (tailscaled) can
-        # connect to this systemd-owned socket; also verify the kernel-supplied uid.
+        # The two listeners use separate sockets. Check the UID of tailscaled or
+        # the private vhost's nginx worker in addition to the socket permissions.
         _, uid, _ = struct.unpack("3i", request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
         request.settimeout(5)
-        return uid == 0
+        return uid == self.proxy_uid
 
     def handle_error(self, request, client_address):
         # Never dump request headers, payloads or pairing data to the journal.
@@ -163,7 +166,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--check")
     parser.add_argument("--origin")
+    parser.add_argument("--custom-proxy-uid", type=int)
     args = parser.parse_args()
+    if args.custom_proxy_uid is not None and args.custom_proxy_uid <= 0:
+        parser.error("The custom-domain proxy must use an unprivileged UID")
     if args.check:
         origin, _, _ = read_config(args.check)
         if args.origin and origin != args.origin:
@@ -172,10 +178,12 @@ def main():
     if os.environ.get("LISTEN_PID") != str(os.getpid()) or os.environ.get("LISTEN_FDS") != "1":
         raise RuntimeError("expected one systemd socket")
     config = read_config(Path(os.environ["CREDENTIALS_DIRECTORY"]) / "managed.json")
+    if args.custom_proxy_uid is not None:
+        config = (CUSTOM_ORIGIN, config[1], config[2])
     with socket.socket(fileno=3) as listener:
         if listener.family != socket.AF_UNIX:
             raise RuntimeError("expected Unix stream socket")
-        with ManagedServer(listener, config) as server:
+        with ManagedServer(listener, config, args.custom_proxy_uid or 0) as server:
             server.serve_until_idle()
 
 
