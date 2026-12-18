@@ -1868,5 +1868,43 @@
     "registry": 3844,
     "newWorkspaceTabs": 5247,
     "tabPresence": 4617
+  },
+  "sidebarActivity@6e68285b5cd4": {
+    "react": 46,
+    "rows": 4336,
+    "presentation": 4078,
+    "navigation": 2065,
+    "sessions": 629,
+    "layouts": 826,
+    "snapshots": 2877,
+    "hostRoutes": 1622,
+    "tabGroups": 4344,
+    "keyboardActions": 4336,
+    "settings": 3024,
+    "reopen": 4337,
+    "shortcuts": 3205,
+    "titles": 3436,
+    "registry": 840,
+    "newWorkspaceTabs": 3251,
+    "tabPresence": 2283
+  },
+  "sidebarActivity@8cc5bb284f57": {
+    "react": 46,
+    "rows": 4345,
+    "presentation": 4079,
+    "navigation": 2065,
+    "sessions": 629,
+    "layouts": 826,
+    "snapshots": 2877,
+    "hostRoutes": 1622,
+    "tabGroups": 4353,
+    "keyboardActions": 4345,
+    "settings": 3024,
+    "reopen": 4346,
+    "shortcuts": 3205,
+    "titles": 3436,
+    "registry": 840,
+    "newWorkspaceTabs": 3251,
+    "tabPresence": 2283
   }
 }
