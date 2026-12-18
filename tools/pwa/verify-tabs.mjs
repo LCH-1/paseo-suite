@@ -87,7 +87,7 @@ try {
               !!document.querySelector("#root")?.firstChild,
           );
           const result = await page.evaluate(
-            async ({ id, code, checkRefresh }) => {
+            async ({ id, code, checkRefresh, modern }) => {
               const rpcValues = {
                 modules: {
                   tabs: true,
@@ -127,7 +127,13 @@ try {
               };
               const installed = globalThis
                 .__r(id)
-                .runPluginClientBundle("terminal-tabs", code, runtime);
+                .runPluginClientBundle(
+                  modern
+                    ? { serverId: "fixture", pluginId: "terminal-tabs" }
+                    : "terminal-tabs",
+                  code,
+                  runtime,
+                );
               let opened = false;
               try {
                 await new Promise((resolve) => setTimeout(resolve, 0));
@@ -166,6 +172,7 @@ try {
               return opened && !globalThis.__PASEO_GLOBAL_TABS_LEASE__;
             },
             {
+              modern: evaluation.includes(".pluginId"),
               id: Number(metro[1]),
               code: catalog,
               checkRefresh: catalog === suiteCatalog,

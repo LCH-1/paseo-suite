@@ -45,6 +45,8 @@ if (phase === "preview") {
     "apple-touch-icon.png",
     "pwa-icon-192.png",
     "pwa-icon-512.png",
+    "pwa-icon-maskable-192.png",
+    "pwa-icon-maskable-512.png",
   ]);
   async function checkExport(subdir = "") {
     for (const entry of await readdir(path.join(dist, subdir), {

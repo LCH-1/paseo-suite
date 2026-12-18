@@ -17,14 +17,30 @@ for (const root of roots) {
       || new RegExp("Object\\.defineProperty\\([^,]+,[\"']" + symbol + "[\"'],").test(line)
       || line.includes("module.exports=") && new RegExp("[,{]" + symbol + ":\\(\\)=>").test(line);
   }
-  function moduleId(symbol) {
-    const candidates = modules.filter((line) => hasExport(line, symbol));
-    if (candidates.length !== 1) throw new Error("Ambiguous module: " + symbol);
-    const match = candidates[0].match(/},(\d+),\[[^\]]*\]\);?$/);
+  function readRegistration(candidates, symbol) {
+    if (candidates.length !== 1) {
+      throw new Error((candidates.length === 0 ? "Missing module: " : "Ambiguous module: ") + symbol);
+    }
+    const match = candidates[0].match(/},(\d+),\[([^\]]*)\]\);?$/);
     if (!match) throw new Error("Module ID missing: " + symbol);
-    return Number(match[1]);
+    return { id: Number(match[1]), dependencies: match[2] };
   }
-  if (!bundle.includes('},37,[38]') || !bundle.includes('name:"workspace-layout-state"')) throw new Error("Unsupported Paseo bundle");
+  function moduleId(symbol) {
+    return readRegistration(modules.filter((line) => hasExport(line, symbol)), symbol).id;
+  }
+  function reactModuleId() {
+    const reactRuntime = readRegistration(
+      modules.filter((line) => line.includes("react.transitional.element") &&
+        ["createElement", "useState", "useSyncExternalStore"].every((symbol) => hasExport(line, symbol))),
+      "React runtime",
+    );
+    return readRegistration(modules.filter((line) =>
+      line.includes(".exports=") && line.match(/},\d+,\[(\d+)\]\);?$/)?.[1] === String(reactRuntime.id)),
+    "React public entry").id;
+  }
+  if (!bundle.includes('name:"workspace-layout-state"')) {
+    throw new Error("Missing Paseo tab compatibility: workspace-layout-state");
+  }
   const hasNewWorkspaceTabs = modules.some((line) => hasExport(line, "newWorkspaceTabsBridge"));
   const variant = bundle.includes("sidebar-activity-tabs") ? "sidebarActivity"
     : bundle.includes("sidebar-host-menu-terminal-directory-") ? "terminalDirectoryMenu"
@@ -46,7 +62,7 @@ for (const root of roots) {
     : bundle.includes("agent-tab-title-line-primary") ? "titleSyncTwoLine"
     : bundle.includes("addAgentTabTitleResolver") ? "titleSync" : "original";
   const previousVariantMap = maps[variant];
-  maps[variant] = { react: 37, rows: moduleId("WorkspaceDesktopTabsRow"),
+  maps[variant] = { react: reactModuleId(), rows: moduleId("WorkspaceDesktopTabsRow"),
     presentation: moduleId("WorkspaceTabPresentationResolver"), navigation: moduleId("useLastWorkspaceSelection"),
     sessions: moduleId("normalizeWorkspaceDescriptor"), layouts: moduleId("createWorkspaceLayoutStore"),
     snapshots: moduleId("normalizeAgentSnapshot"), hostRoutes: moduleId("parseHostWorkspaceRouteFromPathname") };

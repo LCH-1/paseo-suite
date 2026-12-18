@@ -262,6 +262,11 @@ const dirty = execFileSync("git", ["status", "--porcelain"], {
   encoding: "utf8",
   windowsHide: true,
 }).trim();
+const { version: daemonVersion } = JSON.parse(
+  await fs.readFile(path.join(core, "packages/server/package.json"), "utf8"),
+);
+if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(daemonVersion))
+  throw new Error("Invalid Core daemon version");
 const lock = {
   schemaVersion: 1,
   suiteVersion: "1.0.15",
@@ -269,7 +274,7 @@ const lock = {
     repository: "https://github.com/LCH-1/paseo",
     revision,
     dirty: Boolean(dirty),
-    protocolVersion: "0.12.0",
+    protocolVersion: daemonVersion,
   },
   plugins,
   compatibility,

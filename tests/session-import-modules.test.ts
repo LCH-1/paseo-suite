@@ -4,6 +4,11 @@ import { test, type TestContext } from "node:test";
 import contribute from "../plugins/ui/modules/import/index.client";
 import { importContracts } from "../plugins/ui/modules/import/client/import-component";
 
+import {
+  importModulesMatch,
+  parseImportPresentationModules,
+} from "../plugins/ui/modules/import/client/import-presentation";
+
 const require = createRequire(import.meta.url);
 const cacheKey = "@paseo-suite:bundle-modules:1:session-import";
 const bundle = "index-0a1b2c.js";
@@ -221,4 +226,28 @@ test("불러오기 화면이 없거나 런타임 계약이 다른 앱의 ID는 �
   assert.equal(h.stored.size, 0);
   assert.equal(h.fetches, 2);
   mismatched.release();
+});
+
+test("0.21.6 import sheet verifies split icons and reordered module contracts", (t) => {
+  const { modules } = harness(t);
+  const modern = Array.from({ length: 30 }, (_, i) => 200 + i);
+  const parsed = parseImportPresentationModules(
+    source.replace(dependencies.join(","), modern.join(",")),
+  );
+  assert.ok(parsed);
+  const slots = [
+    16, 15, 20, -1, 0, -1, -1, -1, 10, 14, -1, 13, 23, 18, 17, 28, 19, 21, 25,
+    26, 27, 24, 29, 11, -1, 8,
+  ];
+  for (const [i, slot] of slots.entries()) {
+    if (slot >= 0) modules[modern[slot]] = modules[dependencies[i]];
+  }
+  for (let i = 4; i <= 7; i++) modules[modern[i]] = { default: () => null };
+  const matches = () => importModulesMatch(parsed, (id) => modules[id]);
+  assert.equal(matches(), true);
+  modules[modern[5]] = {};
+  assert.equal(matches(), false);
+  modules[modern[5]] = { default: () => null };
+  modules[modern[0]] = {};
+  assert.equal(matches(), false);
 });
