@@ -479,12 +479,23 @@
       if (event.key !== "Control" && event.key !== "Shift") resetCycle();
       return;
     }
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || keyboardBlocked()) {
+    // The desktop action registry owns this shortcut when available, including
+    // rebinds, IME state and input forwarded from embedded browser tabs.
+    if (presenceBridge?.handlesCtrlTab) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) {
       resetCycle();
       return;
     }
+    if (cycle(event.shiftKey ? -1 : 1)) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation?.();
+    }
+  }
+  function cycle(delta) {
+    if (disposed || keyboardBlocked()) { resetCycle(); return false; }
     const selection = cycleSelection();
-    if (!selection) { resetCycle(); return; }
+    if (!selection) { resetCycle(); return false; }
     const now = Date.now();
     const recent = cycleCursor && now - cycleCursor.time < 1500;
     const selectedScope = selectionKey(selection);
@@ -493,9 +504,9 @@
       const previous = keyboardSources.get(cycleCursor.sourceKey);
       if (previous?.isFocused !== false && previous?.ownsKeyboardShortcuts !== false) source = previous;
     }
-    if (!source) { resetCycle(); return; }
+    if (!source) { resetCycle(); return false; }
     const rows = cycleRows(source);
-    if (!rows.length) { resetCycle(); return; }
+    if (!rows.length) { resetCycle(); return false; }
     const scope = liveKey(source);
     const sourceKey = paneKey(source);
     const activeKey = activeCycleKey(source, rows);
@@ -504,12 +515,9 @@
       && cycleCursor.trail.has(activeKey) && rows.some((row) => row.key === cycleCursor.key);
     const previousKey = continued ? cycleCursor.key : activeKey;
     const index = rows.findIndex((row) => row.key === previousKey);
-    const nextIndex = index < 0 ? (event.shiftKey ? rows.length - 1 : 0)
-      : (index + (event.shiftKey ? -1 : 1) + rows.length) % rows.length;
+    const nextIndex = index < 0 ? (delta === -1 ? rows.length - 1 : 0)
+      : (index + delta + rows.length) % rows.length;
     const target = rows[nextIndex];
-    event.preventDefault();
-    event.stopPropagation();
-    event.stopImmediatePropagation?.();
     const cursor = continued ? cycleCursor : { trail: new Set([activeKey]), scopes: new Set([scope]), panes: new Map() };
     cursor.key = target.key;
     cursor.time = now;
@@ -521,10 +529,8 @@
       ? JSON.stringify([target.draft.serverId, target.draft.workspaceId])
       : JSON.stringify(["new-workspace", target.draft.draftId]));
     cycleCursor = cursor;
-    if (target.key === previousKey) return;
-    if (target.entry) activate(target.entry);
-    else if (target.draft) activateVirtual(target.draft);
-    else source.onNavigateTab(target.tab.tabId);
+    if (target.key !== previousKey) activateItem(target, source);
+    return true;
   }
   const documentEvents = [["click", onClick], ["dblclick", onDoubleClick], ["input", onDraftInput],
     ["compositionupdate", onDraftInput], ["compositionend", onDraftInput]];
@@ -893,7 +899,7 @@
   const initialPreviewDraft = bridgeState.entries.filter(entry => entry.kind !== "history" && !pinnedDrafts.has(entry.draftId)).at(-1);
   if (initialPreviewDraft) replacePreview(initialPreviewDraft.draftId);
   const releaseBar = draftBridge ? draftBridge.registerTabBar(NewWorkspaceTabsBar) : () => {};
-  const releasePresence = presenceBridge ? presenceBridge.register({read: model.tabPresence, subscribe: model.subscribe,
+  const releasePresence = presenceBridge ? presenceBridge.register({read: model.tabPresence, subscribe: model.subscribe, cycle,
     closeWorkspace: ({serverId, workspaceId}) => model.closeWorkspace(serverId, workspaceId),
     retain: ({serverId, workspaceId, agentId, tabId}) => {
       const entries = model.entries();

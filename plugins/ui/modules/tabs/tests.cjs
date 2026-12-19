@@ -1073,6 +1073,7 @@ function harness(
     },
     7: { normalizeAgentSnapshot: (agent) => agent },
     9: { newWorkspaceTabsBridge: bridge },
+    14: { agentTabPresenceBridge: initial.presence },
     10: {
       useKeyboardActionHandler(input) {
         keyboardRegistrations.push(input);
@@ -1201,6 +1202,7 @@ function harness(
       hostRoutes: 8,
       keyboardActions: 10,
       ...(withDraftBridge ? { newWorkspaceTabs: 9 } : {}),
+      ...(initial.presence ? { tabPresence: 14 } : {}),
       ...(withTitles ? { titles: 11, settings: 12 } : {}),
       ...(withGroups ? { tabGroups: 13 } : {}),
     },
@@ -2811,6 +2813,59 @@ test("Ctrl+W global handler는 소유권·다른 route·unmount·dispose 후 nat
   );
   assert.equal(app.model.entries().length, 1);
   assert.equal(app.calls.filter(([name]) => name === "close-native").length, 0);
+});
+
+function coreTabHarness(handlesCtrlTab = true) {
+  let source;
+  const presence = {
+    handlesCtrlTab,
+    register(next) {
+      source = next;
+      return () => { source = null; };
+    },
+  };
+  const app = harness(null, true, false, false, { presence });
+  return { app, source: () => source };
+}
+
+test("Core 탭 명령은 보이는 순서로 즉시 순환하고 원래 DOM 입력을 두 번 처리하지 않는다", () => {
+  const { app, source } = coreTabHarness();
+  pinned(app);
+  app.render(app.props("a", [row("a"), nativeRow("file", "file")]));
+  const stored = app.stored();
+  const cycle = source().cycle;
+  for (const delta of [1, 1, 1, 1, -1]) {
+    assert.equal(app.key({ shiftKey: delta < 0 }).prevented, 0);
+    assert.equal(cycle(delta), true);
+  }
+  assert.deepEqual(destinations(app), ["agent-b", "agent-c", "file", "agent-a", "file"]);
+  assert.equal(app.stored(), stored);
+  app.overlays.push(element({ role: "dialog" }));
+  assert.equal(cycle(1), false);
+  app.overlays.pop();
+  app.context.__PASEO_GLOBAL_TABS__.dispose();
+  assert.equal(source(), null);
+  assert.equal(cycle(1), false);
+  assert.equal(destinations(app).length, 5);
+});
+
+test("Core 탭 명령은 새 작성 탭에서 고정 대화로 즉시 돌아간다", () => {
+  const { app, source } = coreTabHarness();
+  pinned(app, ["a"]);
+  assert.equal(source().cycle(1), false);
+  const draft = app.bridge.open();
+  keepDraft(app, draft);
+  app.renderDraft();
+  assert.equal(source().cycle(-1), true);
+  assert.deepEqual(destinations(app), ["agent-a"]);
+});
+
+test("단축키를 위임하지 않는 호스트는 기존 Ctrl+Tab 처리를 유지한다", () => {
+  const { app } = coreTabHarness(false);
+  pinned(app);
+  app.render(app.props("a", [row("a")]));
+  assert.equal(app.key().prevented, 1);
+  assert.deepEqual(destinations(app), ["agent-b"]);
 });
 
 test("Ctrl+Tab은 보이는 전역·파일·터미널 순서로 끝을 순환하고 저장·고정 상태를 바꾸지 않는다", () => {
