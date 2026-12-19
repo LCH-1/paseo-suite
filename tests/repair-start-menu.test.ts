@@ -6,9 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-const tool = path.resolve(
+const source = path.resolve(
   import.meta.dirname,
-  "../tools/dev/repair-start-menu.ps1",
+  "../tools/dev/RepairStartMenu.cs",
 );
 const hash = (file: string) =>
   createHash("sha256").update(fs.readFileSync(file)).digest("hex");
@@ -17,10 +17,31 @@ test(
   "Paseo Start menu repair only follows verified, versioned installs",
   { skip: process.platform !== "win32" },
   (t) => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), "suite-링크 검증-"));
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "suite link test-"));
     t.after(() => fs.rmSync(home, { recursive: true, force: true }));
     const APPDATA = path.join(home, "Roaming"),
       LOCALAPPDATA = path.join(home, "Local");
+    const tool = path.join(home, "RepairStartMenu.exe");
+    const compiler = path.join(
+      process.env.SystemRoot!,
+      "Microsoft.NET/Framework64/v4.0.30319/csc.exe",
+    );
+    execFileSync(
+      compiler,
+      ["/nologo", "/r:System.Web.Extensions.dll", "/out:" + tool, source],
+      {
+        windowsHide: true,
+      },
+    );
+    let roaming = APPDATA;
+    const run = (...args: string[]) =>
+      execFileSync(tool, args, {
+        windowsHide: true,
+        timeout: 15000,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, APPDATA: roaming, LOCALAPPDATA },
+      });
     const install = path.join(LOCALAPPDATA, "Programs", "Paseo");
     const link = path.join(
       APPDATA,
@@ -78,9 +99,7 @@ test(
     const archive = path.join(path.dirname(next), "resources", "app.asar");
     const invoke = (...args: string[]) =>
       JSON.parse(
-        powershell(
-          "-File",
-          tool,
+        run(
           "-VersionDirectory",
           version,
           "-ExecutableHash",
@@ -146,9 +165,7 @@ test(
       ["..\\escape", hash(next), hash(archive)],
     ]) {
       assert.throws(() =>
-        powershell(
-          "-File",
-          tool,
+        run(
           "-VersionDirectory",
           name,
           "-ExecutableHash",
@@ -160,5 +177,12 @@ test(
       );
       assert.equal(hash(link), original);
     }
+    // Use a name that cannot be represented by the Windows ANSI shortcut API.
+    roaming = path.join(home, "바로가기-テスト-📁");
+    fs.renameSync(APPDATA, roaming);
+    const unicode = invoke("-Apply");
+    assert.equal(unicode.status, "updated");
+    assert.equal(unicode.previous.toLowerCase(), original);
+    assert.equal(invoke("-Apply").status, "current");
   },
 );
