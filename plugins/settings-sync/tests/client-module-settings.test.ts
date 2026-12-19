@@ -24,6 +24,7 @@ function harness() {
   const observations: ReturnType<typeof createObservation>[] = [];
   let flags = { backup: true, relay: false };
   let reads = 0;
+  const readErrors: Error[] = [];
   let hold: Promise<void> | undefined;
   function createObservation() {
     const ready = deferred<Snapshot>();
@@ -78,6 +79,7 @@ function harness() {
     rpc: async (contract) => {
       assert.equal(contract.name, suiteMethods.read.name);
       reads++;
+      if (readErrors.length) throw readErrors.shift();
       const values = { ...flags };
       await hold;
       return contract.output.parse({ status: "ready", revision: "r", values });
@@ -97,6 +99,9 @@ function harness() {
     get reads() {
       return reads;
     },
+    rejectRead(code: string) {
+      readErrors.push(Object.assign(new Error("settings read"), { code }));
+    },
     change() {
       flags = { backup: false, relay: true };
     },
@@ -107,6 +112,95 @@ function harness() {
     },
   };
 }
+
+test("a lost settings read retries with backoff without a second event or subscription", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const log = t.mock.method(console, "error", () => {});
+  const h = harness();
+  t.after(h.dispose);
+  const observation = h.observations[0];
+  observation.snapshot();
+  await setImmediate();
+  h.change();
+  h.rejectRead("DAEMON_CONNECTION_LOST");
+  h.rejectRead("DAEMON_REQUEST_TIMEOUT");
+  observation.changed();
+  await setImmediate();
+  assert.equal(h.reads, 2);
+  t.mock.timers.tick(999);
+  await setImmediate();
+  assert.equal(h.reads, 2);
+  t.mock.timers.tick(1);
+  await setImmediate();
+  assert.equal(h.reads, 3);
+  t.mock.timers.tick(1999);
+  await setImmediate();
+  assert.equal(h.reads, 3);
+  t.mock.timers.tick(1);
+  await setImmediate();
+  assert.equal(h.reads, 4);
+  assert.equal(h.observations.length, 1);
+  assert.deepEqual(h.events, ["start backup", "stop backup", "start relay"]);
+  assert.equal(log.mock.callCount(), 0);
+  h.rejectRead("DAEMON_CONNECTION_LOST");
+  observation.changed();
+  await setImmediate();
+  t.mock.timers.tick(1000);
+  await setImmediate();
+  assert.equal(h.reads, 6);
+});
+
+test("a fresh event cancels stale read timers and failures never restart a disposed watcher", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const log = t.mock.method(console, "error", () => {});
+  const h = harness();
+  t.after(h.dispose);
+  const observation = h.observations[0];
+  h.rejectRead("DAEMON_CONNECTION_LOST");
+  await setImmediate();
+  h.change();
+  observation.snapshot();
+  await setImmediate();
+  t.mock.timers.tick(60_000);
+  await setImmediate();
+  assert.equal(h.reads, 2);
+  assert.deepEqual(h.events, ["start relay"]);
+  h.rejectRead("INVALID_SETTINGS");
+  observation.changed();
+  await setImmediate();
+  t.mock.timers.tick(60_000);
+  await setImmediate();
+  assert.equal(h.reads, 3);
+  assert.equal(log.mock.callCount(), 1);
+  h.rejectRead("DAEMON_REQUEST_TIMEOUT");
+  observation.changed();
+  await setImmediate();
+  await h.dispose();
+  t.mock.timers.tick(60_000);
+  await setImmediate();
+  assert.equal(h.reads, 4);
+  assert.equal(observation.released, 1);
+  assert.deepEqual(h.events, ["start relay", "stop relay"]);
+});
+
+test("persistent transport errors stop polling until the next subscription event", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const log = t.mock.method(console, "error", () => {});
+  const h = harness();
+  t.after(h.dispose);
+  for (let i = 0; i < 7; i++) h.rejectRead("DAEMON_REQUEST_TIMEOUT");
+  await setImmediate();
+  for (const delay of [1000, 2000, 4000, 8000, 16000, 30000, 60000]) {
+    t.mock.timers.tick(delay);
+    await setImmediate();
+  }
+  assert.equal(h.reads, 7);
+  assert.equal(log.mock.callCount(), 1);
+  assert.deepEqual(h.events, []);
+  h.observations[0].snapshot();
+  await setImmediate();
+  assert.deepEqual(h.events, ["start backup"]);
+});
 
 test("an observation failure reconnects once with backoff, reconciles the snapshot and cancels retries on dispose", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });

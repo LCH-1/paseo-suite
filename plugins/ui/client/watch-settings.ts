@@ -20,26 +20,51 @@ export function watchSettings<T>(
   let current: Observation | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let retryDelay = 1000;
+  const readDelays = [1000, 2000, 4000, 8000, 16000, 30000];
+  let readRetry: ReturnType<typeof setTimeout> | undefined;
+  let readAttempt = 0;
 
   function refresh() {
     if (stopped) return;
+    clearTimeout(readRetry);
     dirty = true;
     if (reading) return;
     reading = true;
     void Promise.resolve().then(async () => {
       while (dirty && !stopped) {
         dirty = false;
+        let awaitingResponse = true;
         try {
           const result = await client.rpc(read, {});
+          awaitingResponse = false;
+          readAttempt = 0;
           if (stopped) break;
           if (result.status !== "ready") throw new Error(result.error);
           apply(definition.schema.parse(result.values));
         } catch (error) {
-          if (!stopped)
-            console.error(
-              `[${definition.id}] 설정을 적용하지 못했습니다.`,
-              error,
-            );
+          if (stopped) break;
+          // The settings stream can survive a failed read. A new snapshot or
+          // change supersedes this timer. Never replay parsing or module setup.
+          const code =
+            error && typeof error === "object" && "code" in error
+              ? error.code
+              : undefined;
+          if (
+            awaitingResponse &&
+            (code === "DAEMON_CONNECTION_LOST" ||
+              code === "DAEMON_REQUEST_TIMEOUT")
+          ) {
+            if (dirty || !current) continue;
+            if (readAttempt < readDelays.length) {
+              readRetry = setTimeout(refresh, readDelays[readAttempt++]);
+              continue;
+            }
+          }
+          readAttempt = 0;
+          console.error(
+            `[${definition.id}] 설정을 적용하지 못했습니다.`,
+            error,
+          );
         }
       }
       reading = false;
@@ -52,6 +77,8 @@ export function watchSettings<T>(
     const failed = (error: unknown) => {
       if (stopped || observation !== current) return;
       current = undefined;
+      clearTimeout(readRetry);
+      readAttempt = 0;
       void observation?.release().catch(() => {});
       console.error(`[${definition.id}] 설정을 다시 구독합니다.`, error);
       retry = setTimeout(observe, retryDelay);
@@ -91,6 +118,7 @@ export function watchSettings<T>(
     if (stopped) return;
     stopped = true;
     clearTimeout(retry);
+    clearTimeout(readRetry);
     await current?.release();
   };
 }
