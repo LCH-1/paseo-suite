@@ -19,12 +19,16 @@
   },
   "devDependencies": {
     "@getpaseo/client": "0.12.0",
+    "@getpaseo/client-0216": "npm:@getpaseo/client@0.21.6",
     "@getpaseo/plugin": "0.12.0",
     "@getpaseo/protocol": "0.12.0",
+    "@getpaseo/relay": "0.12.0",
+    "@getpaseo/relay-0216": "npm:@getpaseo/relay@0.21.6",
     "@types/node": "26.6.5",
     "@types/react": "19.2.0",
     "@types/react-test-renderer": "19.1.0",
     "@types/semver": "7.8.0",
+    "@types/ws": "8.18.1",
     "esbuild": "0.28.2",
     "eslint": "9.39.1",
     "prettier": "3.6.2",
@@ -35,6 +39,7 @@
     "tsx": "4.23.15",
     "typescript": "5.9.3",
     "typescript-eslint": "8.46.2",
+    "ws": "8.23.2",
     "zod": "4.4.3"
   }
 }
