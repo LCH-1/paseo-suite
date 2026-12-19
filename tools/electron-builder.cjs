@@ -2,9 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createRequire } = require("node:module");
 const root = path.resolve(__dirname, "..");
-const core = path.resolve(
-  process.env.PASEO_CORE_ROOT || path.join(root, "../paseo-core"),
-);
+const core = require("./core-root.cjs")();
 const requireCore = createRequire(path.join(core, "package.json"));
 const yaml = requireCore("yaml");
 const base = yaml.parse(

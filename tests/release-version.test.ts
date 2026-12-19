@@ -1,3 +1,4 @@
+import resolveCoreRoot from "../tools/core-root.cjs";
 import assert from "node:assert/strict";
 import { readFile, mkdtemp, writeFile, mkdir, rm } from "node:fs/promises";
 import os from "node:os";
@@ -10,18 +11,19 @@ import { promisify } from "node:util";
 const root = path.resolve(import.meta.dirname, "..");
 const read = (file: string) => readFile(path.join(root, file), "utf8");
 
-test("Suite 빌드는 지정한 Core를 사용하고 --core 옵션을 환경 변수보다 우선한다", async (t) => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), "suite-core-test-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const core = path.join(directory, "custom core");
-  const output = path.join(directory, "dist");
+async function createCoreFixture(core: string, version: string) {
   await mkdir(core);
   const execute = promisify(execFile);
   const git = (...args: string[]) =>
     execute("git", args, { cwd: core, windowsHide: true });
   await git("init", "--quiet");
   await writeFile(path.join(core, "LICENSE"), "Suite fixture license\n");
-  await git("add", "LICENSE");
+  await mkdir(path.join(core, "packages/server"), { recursive: true });
+  await writeFile(
+    path.join(core, "packages/server/package.json"),
+    JSON.stringify({ version }),
+  );
+  await git("add", "LICENSE", "packages/server/package.json");
   await git(
     "-c",
     "user.name=Test",
@@ -34,11 +36,22 @@ test("Suite 빌드는 지정한 Core를 사용하고 --core 옵션을 환경 변
     "-m",
     "Test fixture",
   );
-  const revision = (await git("rev-parse", "HEAD")).stdout.trim();
+  return (await git("rev-parse", "HEAD")).stdout.trim();
+}
 
-  for (const [environment, args] of [
-    [core, []],
-    [path.join(directory, "missing"), [`--core=${core}`]],
+test("Suite 빌드는 지정한 Core를 사용하고 --core 옵션을 환경 변수보다 우선한다", async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "suite-core-test-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const core = path.join(directory, "custom core");
+  const output = path.join(directory, "dist");
+  const revision = await createCoreFixture(core, "0.21.6");
+  const execute = promisify(execFile);
+
+  const missing = path.join(directory, "missing");
+  for (const [environment, legacy, args] of [
+    [core, missing, []],
+    ["", core, []],
+    [missing, missing, [`--core=${core}`]],
   ] as const) {
     await execute(
       process.execPath,
@@ -49,7 +62,11 @@ test("Suite 빌드는 지정한 Core를 사용하고 --core 옵션을 환경 변
         ...args,
       ],
       {
-        env: { ...process.env, PASEO_CORE_ROOT: environment },
+        env: {
+          ...process.env,
+          PASEO_CORE_ROOT: environment,
+          PASEO_CORE_DIR: legacy,
+        },
         windowsHide: true,
       },
     );
@@ -58,7 +75,39 @@ test("Suite 빌드는 지정한 Core를 사용하고 --core 옵션을 환경 변
     );
     assert.equal(lock.core.revision, revision);
     assert.equal(lock.core.dirty, false);
+    assert.equal(lock.core.protocolVersion, "0.21.6");
   }
+});
+
+test("잘못된 Core 버전은 기존 플러그인 산출물을 쓰기 전에 거절한다", async (t) => {
+  const directory = await mkdtemp(
+    path.join(os.tmpdir(), "suite-core-invalid-"),
+  );
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const core = path.join(directory, "core");
+  const output = path.join(directory, "dist");
+  const prior = path.join(output, "plugins/aster/client/index.js");
+  await mkdir(path.dirname(prior), { recursive: true });
+  await writeFile(prior, "previous build");
+  await createCoreFixture(core, "invalid");
+  const execute = promisify(execFile);
+  await assert.rejects(
+    execute(
+      process.execPath,
+      [
+        path.join(root, "tools/build.mjs"),
+        "--only=aster",
+        `--core=${core}`,
+        `--out=${output}`,
+      ],
+      { windowsHide: true },
+    ),
+    /Invalid Core daemon version/,
+  );
+  assert.ok(
+    (await readFile(prior, "utf8")) === "previous build",
+    "existing plugin was replaced",
+  );
 });
 
 test(
@@ -131,14 +180,7 @@ test("Windows 설치본은 검증된 Core의 보관 탭 연동과 사이드바 �
     (
       await git(
         "git",
-        [
-          "-C",
-          path.resolve(
-            process.env.PASEO_CORE_ROOT ?? path.join(root, "../paseo-core"),
-          ),
-          "show",
-          `${ref}:packages/app/src/${file}`,
-        ],
+        ["-C", resolveCoreRoot(), "show", `${ref}:packages/app/src/${file}`],
         { windowsHide: true },
       )
     ).stdout;

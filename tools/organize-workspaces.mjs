@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
+import resolveCoreRoot from "./core-root.cjs";
 const root = path.resolve(import.meta.dirname, "..");
 const project = path.resolve(process.argv[2]);
 const serverId = process.argv[3],
@@ -8,7 +9,7 @@ const serverId = process.argv[3],
 const apply = process.argv.includes("--apply");
 if (!serverId || !projectId)
   throw Error("Specify project directory, server ID and project ID");
-const require = createRequire(path.join(root, "../paseo-core/package.json"));
+const require = createRequire(path.join(resolveCoreRoot(), "package.json"));
 const { chromium } = require("playwright");
 const metadata = JSON.parse(
   await fs.readFile(

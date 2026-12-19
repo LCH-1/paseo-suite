@@ -6,12 +6,53 @@ const vm = require("node:vm");
 const { createModel, keyOf, STORAGE_KEY } = require("./model.js");
 const { createLoader } = require("./metadata.js");
 const history = require("./history.js");
-const core =
-  process.env.PASEO_CORE_ROOT ||
-  path.resolve(__dirname, "../../../../../paseo-core");
-const { createKeyboardActionDispatcher } = require(
-  path.join(core, "packages/app/src/keyboard/keyboard-action-dispatcher.ts"),
-);
+const core = require("../../../../tools/core-root.cjs")();
+function createKeyboardActionDispatcher() {
+  const src = path.join(core, "packages/app/src");
+  const legacy = path.join(src, "keyboard/keyboard-action-dispatcher.ts");
+  if (fs.existsSync(legacy))
+    return require(legacy).createKeyboardActionDispatcher();
+
+  // In 0.21 the mounted workspace scope takes precedence over the screen's fallback.
+  const actions = path.join(src, "actions/internal");
+  const { createActionScopeStore } = require(
+    path.join(actions, "action-scope-store.ts"),
+  );
+  const { createActionRegistry } = require(
+    path.join(actions, "action-registry.ts"),
+  );
+  const scopes = createActionScopeStore();
+  const registry = createActionRegistry({ scopes });
+  const actionId = (id) =>
+    id === "workspace.tab.reopen"
+      ? "paseo/workspace.tab.reopen-closed"
+      : "paseo/" + id;
+  return {
+    registerHandler(input) {
+      const scope =
+        input.isActive && input.enabled
+          ? scopes.activate("paseo/workspace-pane")
+          : null;
+      const remove = input.actions.map((id) =>
+        registry.registerHandler(
+          actionId(id),
+          () => (input.handle() ? undefined : { handled: false }),
+          {
+            scope,
+            enabled: () => input.enabled && (input.isActive?.() ?? true),
+          },
+        ),
+      );
+      return () => {
+        remove.forEach((dispose) => dispose());
+        scope?.release();
+      };
+    },
+    dispatch({ id }) {
+      return registry.dispatch(actionId(id));
+    },
+  };
+}
 function storage() {
   const data = new Map();
   return {

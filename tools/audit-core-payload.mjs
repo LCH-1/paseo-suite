@@ -1,9 +1,10 @@
+import resolveCoreRoot from "./core-root.cjs";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 const root = path.resolve(import.meta.dirname, "..");
 const project = path.resolve(process.argv[2]);
-const core = path.resolve(root, "../paseo-core");
+const core = resolveCoreRoot();
 const require = createRequire(path.join(core, "package.json"));
 const asar = require("@electron/asar");
 const session = JSON.parse(

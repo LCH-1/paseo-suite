@@ -1,3 +1,4 @@
+import resolveCoreRoot from "./core-root.cjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -14,11 +15,29 @@ const output = path.resolve(
   root,
   process.argv.find((arg) => arg.startsWith("--out="))?.slice(6) ?? "dist",
 );
-const core = path.resolve(
-  process.argv.find((arg) => arg.startsWith("--core="))?.slice(7) ??
-    process.env.PASEO_CORE_ROOT ??
-    path.join(root, "../paseo-core"),
+const core = resolveCoreRoot(
+  process.argv.find((arg) => arg.startsWith("--core="))?.slice(7),
 );
+// Reject an invalid Core checkout before generating or replacing any bundles.
+const { version: daemonVersion } = JSON.parse(
+  await fs.readFile(path.join(core, "packages/server/package.json"), "utf8"),
+);
+if (
+  typeof daemonVersion !== "string" ||
+  !/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(daemonVersion)
+)
+  throw new Error("Invalid Core daemon version");
+const revision = execFileSync("git", ["rev-parse", "HEAD"], {
+  cwd: core,
+  encoding: "utf8",
+  windowsHide: true,
+}).trim();
+const dirty = execFileSync("git", ["status", "--porcelain"], {
+  cwd: core,
+  encoding: "utf8",
+  windowsHide: true,
+}).trim();
+
 if (!only || only === "settings-sync")
   await import("../plugins/settings-sync/scripts/build.mjs");
 const appDist = path.join(core, "packages/app/dist");
@@ -252,21 +271,6 @@ for (const item of packageSources.filter(
     files,
   });
 }
-const revision = execFileSync("git", ["rev-parse", "HEAD"], {
-  cwd: core,
-  encoding: "utf8",
-  windowsHide: true,
-}).trim();
-const dirty = execFileSync("git", ["status", "--porcelain"], {
-  cwd: core,
-  encoding: "utf8",
-  windowsHide: true,
-}).trim();
-const { version: daemonVersion } = JSON.parse(
-  await fs.readFile(path.join(core, "packages/server/package.json"), "utf8"),
-);
-if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(daemonVersion))
-  throw new Error("Invalid Core daemon version");
 const lock = {
   schemaVersion: 1,
   suiteVersion: "1.0.15",

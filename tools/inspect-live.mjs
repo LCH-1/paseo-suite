@@ -1,9 +1,10 @@
+import resolveCoreRoot from "./core-root.cjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
 const project = path.resolve(process.argv[2]);
 const root = path.resolve(import.meta.dirname, "..");
-const require = createRequire(path.join(root, "../paseo-core/package.json"));
+const require = createRequire(path.join(resolveCoreRoot(), "package.json"));
 const { chromium } = require("playwright");
 const session = JSON.parse(
   await fs.readFile(

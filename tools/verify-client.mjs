@@ -1,3 +1,4 @@
+import resolveCoreRoot from "./core-root.cjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import assert from "node:assert/strict";
@@ -16,7 +17,7 @@ const session = JSON.parse(
     "utf8",
   ),
 );
-const require = createRequire(path.join(root, "../paseo-core/package.json"));
+const require = createRequire(path.join(resolveCoreRoot(), "package.json"));
 const { chromium } = require("playwright");
 const browser = await chromium.connectOverCDP(
   `http://127.0.0.1:${session.port}`,

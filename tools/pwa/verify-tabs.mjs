@@ -1,3 +1,4 @@
+import resolveCoreRoot from "../core-root.cjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -8,7 +9,7 @@ import { build } from "esbuild";
 const [input, ...catalogFiles] = process.argv.slice(2);
 if (!input) throw Error("Usage: verify-tabs.mjs DIST [HOST_UI_CATALOG.js ...]");
 const suite = path.resolve(import.meta.dirname, "../..");
-const core = process.env.PASEO_CORE_DIR ?? path.join(suite, "../paseo-core");
+const core = resolveCoreRoot();
 const { chromium, devices } = createRequire(
   path.resolve(core, "packages/app/package.json"),
 )("playwright");

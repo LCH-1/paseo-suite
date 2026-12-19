@@ -1,3 +1,4 @@
+import resolveCoreRoot from "./core-root.cjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -5,10 +6,9 @@ import { createServer } from "node:net";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
-const root = path.resolve(import.meta.dirname, "..");
 const program = path.resolve(process.argv[2]);
 const metadataPath = path.resolve(process.argv[3]);
-const require = createRequire(path.join(root, "../paseo-core/package.json"));
+const require = createRequire(path.join(resolveCoreRoot(), "package.json"));
 const { chromium } = require("playwright");
 const listener = createServer();
 await new Promise((resolve) => listener.listen(0, "127.0.0.1", resolve));
