@@ -69,9 +69,30 @@ export function restore(storage: StorageAdapter, incoming: ClientState, options:
     if (preferences.some(([key]) => key === sidebarViewKey)) writes.push([legacySidebarViewKey, null]);
   }
   const before = writes.map(([key]) => [key, storage.getItem(key)] as const);
-  try { for (const [key, value] of writes) { if (value === null) storage.removeItem(key); else storage.setItem(key, value); } }
-  catch (error) {
-    for (const [key, value] of before) { if (value === null) storage.removeItem(key); else storage.setItem(key, value); }
+  const attempted: number[] = [];
+  function write(key: string, value: string | null) {
+    if (value === null) storage.removeItem(key);
+    else storage.setItem(key, value);
+  }
+  try {
+    for (const [index, [key, value]] of writes.entries()) {
+      if (before[index][1] === value) continue;
+      attempted.push(index);
+      write(key, value);
+    }
+  } catch (error) {
+    // Retrace the writes so a quota failure frees space in the same order it was consumed.
+    // Never overwrite a value changed by another window while restoring this one.
+    const failures: unknown[] = [];
+    for (const index of attempted.reverse()) {
+      const [key, previous] = before[index];
+      try {
+        if (storage.getItem(key) === writes[index][1]) write(key, previous);
+      } catch (failure) {
+        failures.push(failure);
+      }
+    }
+    if (failures.length) throw new AggregateError([error, ...failures], "앱 설정 복원에 실패했고 일부 설정을 되돌리지 못했습니다.");
     throw error;
   }
   return before;

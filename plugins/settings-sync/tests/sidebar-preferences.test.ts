@@ -235,6 +235,63 @@ test("failed sidebar writes roll back both applied values and declared resets", 
   assert.deepEqual(target.values, before);
 });
 
+test("a quota failure frees newly added values before restoring keys that have grown back", () => {
+  const storage = new MemoryStorage();
+  const first = "@paseo:preferred-editor";
+  const second = "@paseo:changes-preferences";
+  const large = JSON.stringify({ value: "x".repeat(200) });
+  storage.setItem(first, large);
+  const before = new Map(storage.values);
+  const write = storage.setItem.bind(storage);
+  storage.setItem = (key, value) => {
+    const next = new Map(storage.values).set(key, value);
+    const used = [...next.values()].reduce((total, entry) => total + entry.length, 0);
+    if (used > large.length) throw new Error("storage full on " + key);
+    write(key, value);
+  };
+  const incoming = { hosts: [], preferences: { [second]: large, [defaultModesPreferenceKey]: "{}" },
+    preferenceCoverage: [first, second, defaultModesPreferenceKey] };
+  assert.throws(() => restore(storage, incoming, { merge: false, hosts: false }), /storage full on @paseo:create-agent-default-modes/);
+  assert.deepEqual(storage.values, before);
+});
+
+test("rollback skips a concurrent edit, handles a late write failure and continues after a rollback error", () => {
+  const storage = new MemoryStorage();
+  const first = "@paseo:keyboard-shortcut-overrides";
+  const second = "@paseo:preferred-editor";
+  const third = "@paseo:changes-preferences";
+  const fourth = defaultModesPreferenceKey;
+  storage.values.set(first, "[]");
+  storage.values.set(third, "{}");
+  const write = storage.setItem.bind(storage);
+  storage.setItem = (key, value) => {
+    if (key === third && value === "{}") throw new Error("undo failed");
+    write(key, value);
+    if (key === fourth) {
+      storage.values.set(second, "other window");
+      throw new Error("write failed");
+    }
+  };
+  assert.throws(
+    () => restore(storage, { hosts: [], preferences: {
+      [first]: "{}", [second]: "new", [third]: "{\"a\":1}", [fourth]: "{}",
+    } }, { hosts: false }),
+    (error: unknown) => error instanceof AggregateError && error.errors.length === 2,
+  );
+  assert.equal(storage.values.get(first), "[]");
+  assert.equal(storage.values.get(second), "other window");
+  assert.equal(storage.values.get(third), "{\"a\":1}");
+  assert.equal(storage.values.has(fourth), false);
+});
+
+test("reapplying identical preferences does not write or remove keys", () => {
+  const storage = storageWith("same");
+  const next = capture(storage, preferencesOnly);
+  storage.writes = [];
+  restore(storage, next, { merge: false, hosts: false });
+  assert.deepEqual(storage.writes, []);
+});
+
 test("new encrypted snapshots retain explicit sidebar coverage and ordered plugin preferences", async () => {
   const client = capture(storageWith("encrypted"), preferencesOnly);
   const snapshot: Snapshot = { version: 3, createdAt: "2026-10-26T00:00:00.000Z", device: "synthetic sidebar", client, config: {}, plugins: [], scopes: preferencesOnly };
