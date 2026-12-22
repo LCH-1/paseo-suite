@@ -1,14 +1,18 @@
 const families = ["mythos", "fable", "opus", "sonnet", "haiku"];
-const retiredCodexModels = new Set([
-  "gpt-6.1-sol",
-  "gpt-6.1-terra",
-  "gpt-6-astra",
-  "gpt-6-sol",
-  "gpt-6-luna",
-  "gpt-5.6-sol",
-  "gpt-5.6-terra",
-  "gpt-5.6-luna",
-]);
+
+function codexRelease(id: string) {
+  const match =
+    /^gpt-(\d+)(?:\.(\d+))?-(astra|sol|terra|luna)(?:-\d{4}-\d\d-\d\d)?$/i.exec(
+      id.trim(),
+    );
+  return (
+    match && {
+      family: match[3].toLowerCase(),
+      major: Number(match[1]),
+      minor: Number(match[2] ?? 0),
+    }
+  );
+}
 
 function claudeRelease(id: string) {
   const match = id.match(
@@ -70,12 +74,26 @@ export function selectableModels<T>(
 ): T[] {
   let rows = original;
   if (provider === "codex") {
-    const hasAstra63 = original.some((row) => modelId(row) === "gpt-6.3-astra");
-    rows = original.filter((row) => {
-      const id = modelId(row);
-      return (
-        !retiredCodexModels.has(id) && !(hasAstra63 && id === "gpt-6.2-astra")
-      );
+    const releases = original.map((row) => codexRelease(modelId(row)));
+    const latest = new Map<
+      string,
+      NonNullable<ReturnType<typeof codexRelease>>
+    >();
+    for (const release of releases) {
+      if (!release) continue;
+      const best = latest.get(release.family);
+      if (
+        !best ||
+        release.major > best.major ||
+        (release.major === best.major && release.minor > best.minor)
+      )
+        latest.set(release.family, release);
+    }
+    rows = original.filter((_, index) => {
+      const release = releases[index];
+      if (!release) return true;
+      const best = latest.get(release.family)!;
+      return release.major === best.major && release.minor === best.minor;
     });
   } else if (provider === "claude") {
     const latest = new Map<string, number>();
