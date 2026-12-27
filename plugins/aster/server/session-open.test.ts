@@ -138,6 +138,8 @@ async function openFixture(
     reports: reports as typeof reports | null,
     settings: {} as Record<string, unknown>,
     snapshot: (_agentId: string): Record<string, unknown> => ({}),
+    probe: async (id: string): Promise<Record<string, unknown> | null> =>
+      ({ agent: { id, status: "idle", pendingPermissions: [] } }),
     /** How many times an agent was looked up, and what holds a lookup's answer back. */
     lookups: 0,
     gate: null as null | ((agentId: string) => Promise<void> | undefined),
@@ -220,7 +222,8 @@ async function openFixture(
       "./server/legacy-credential-rpc",
       `export const registerLegacyCredentialRpc=()=>${noOp}`,
     ],
-    ["./server/local-daemon", `export const closeLocalDaemons=${noOp}`],
+    ["./server/local-daemon", `export const closeLocalDaemons=${noOp};
+      export const localDaemon=()=>({use:fn=>fn({fetchAgent:({agentId})=>globalThis[${JSON.stringify(key)}].probe(agentId)})})`],
     [
       "./server/codex",
       `export const registerCodexRouting=()=>({dispose:${noOp},status:async()=>[]})`,
@@ -387,6 +390,9 @@ async function openFixture(
     },
     setSnapshot: (next: (agentId: string) => Record<string, unknown>) => {
       shared.snapshot = next;
+    },
+    setProbe: (next: typeof shared.probe) => {
+      shared.probe = next;
     },
     setReloadRequest: (next: Record<string, unknown>) => {
       shared.reloadRequest = next;
@@ -1032,6 +1038,56 @@ test("갱신된 로그인은 유휴 대화에 한 번만 반영하고 진행 중
     t.mock.timers.tick(30_000);
     await settle();
     assert.equal(fixture.reloads.length, 1);
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test("인증 갱신 시 사라진 세션만 감시에서 빼고 다음 유휴 세션을 갱신한다", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const fixture = await openFixture("available");
+  try {
+    const probes: string[] = [];
+    fixture.setProbe(async (id) => {
+      probes.push(id);
+      return id === "gone" ? null : { agent: { id, status: "idle", pendingPermissions: [] } };
+    });
+    fixture.setRoutingHealth("fixture", Date.now() + 60_000, false);
+    await fixture.open({ agentId: "gone", reason: "create" });
+    await fixture.open({ agentId: "live" });
+    fixture.setRoutingHealth("fixture", Date.now() + 3_600_000, false);
+    t.mock.timers.tick(30_000);
+    await until(() => fixture.reloads.length === 1);
+    await settle();
+    t.mock.timers.tick(30_000);
+    await settle();
+    assert.deepEqual(probes, ["gone", "live"]);
+    assert.deepEqual(fixture.reloads.map(r => r.agentId), ["live"]);
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test("인증 갱신 조회 오류는 1·2·4·8·10분 간격으로 재시도하고 복구 뒤 한 번만 연결한다", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: Date.now() });
+  const fixture = await openFixture("two-available");
+  try {
+    const times: number[] = [];
+    fixture.setProbe(async (id) => {
+      times.push(Date.now());
+      if (times.length <= 6) throw Error("timeout");
+      return { agent: { id, status: "idle", pendingPermissions: [] } };
+    });
+    fixture.setRoutingHealth("fixture", Date.now() + 60_000, false);
+    await fixture.open();
+    fixture.setRoutingHealth("fixture", Date.now() + 3_600_000, false);
+    for (let n = 0; n < 74; n++) {
+      t.mock.timers.tick(30_000);
+      await settle();
+    }
+    assert.deepEqual(times.map(at => (at - times[0]) / 60_000), [0, 1, 3, 7, 15, 25, 35]);
+    assert.equal(fixture.reloads.length, 1);
+    assert.equal(fixture.sent.length, 0);
   } finally {
     fixture.dispose();
   }

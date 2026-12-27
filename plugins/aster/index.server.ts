@@ -49,7 +49,7 @@ import { usageRevision } from "./server/usage-revision";
 import { readClaudeRoutingHealth } from "./server/credential-health";
 import { UsageWarmer } from "./server/usage-warmer";
 import { registerLegacyCredentialRpc } from "./server/legacy-credential-rpc";
-import { closeLocalDaemons } from "./server/local-daemon";
+import { closeLocalDaemons, localDaemon } from "./server/local-daemon";
 import { registerCodexRouting } from "./server/codex";
 import { keepAliasesHidden } from "./server/hidden-aliases";
 import { registerAccountManagement } from "./server/account-management";
@@ -201,7 +201,11 @@ export default function contribute(server: PluginServerContext) {
   const excluded = new Set<string>();
   const openedLogins = new Map<
     string,
-    { accountId: string; expiresAt: number | undefined }
+    {
+      accountId: string;
+      expiresAt: number | undefined;
+      retry?: { expiry: number; delay: number; after: number };
+    }
   >();
   let refreshingChangedLogin = false;
   const refreshChangedLogin = async () => {
@@ -218,38 +222,62 @@ export default function contribute(server: PluginServerContext) {
         }
         if (
           expiry <= login.expiresAt ||
+          (login.retry?.expiry === expiry && Date.now() < login.retry.after) ||
           controller.bindings.get(agentId)?.accountId !== login.accountId
         )
           continue;
         const unavailable = () =>
+          lifetime.signal.aborted ||
+          openedLogins.get(agentId) !== login ||
+          controller.bindings.get(agentId)?.accountId !== login.accountId ||
           excluded.has(agentId) ||
           refreshing.has(agentId) ||
           controller.busy.has(agentId) ||
           controller.pendingPermission.has(agentId);
         if (unavailable()) continue;
-        const { command } = await readSettings();
-        if (openedLogins.get(agentId) !== login || unavailable()) continue;
-        refreshing.add(agentId);
         try {
-          await runPaseo(
-            command,
-            ["agent", "reload", agentId, "--json", "--home", paseoHome],
-            lifetime.signal,
+          // A create hook can run without a session ever being persisted. Only an
+          // explicit miss retires this watch. Leave saved account preferences intact.
+          const snapshot = await localDaemon(paseoHome).use(
+            async (client) => {
+              if (!client.fetchAgent) throw Error("세션 조회 불가");
+              return client.fetchAgent({ agentId });
+            },
+            { signal: lifetime.signal, timeoutMs: 10_000 },
           );
+          if (unavailable()) continue;
+          if (snapshot === null) {
+            openedLogins.delete(agentId);
+            continue;
+          }
+          if (snapshot.agent.id !== agentId) throw Error("세션 불일치");
+          if (
+            !["idle", "error"].includes(snapshot.agent.status) ||
+            snapshot.agent.pendingPermissions.length
+          ) continue;
+          const { command } = await readSettings();
+          if (unavailable()) continue;
+          refreshing.add(agentId);
+          try {
+            await runPaseo(
+              command,
+              ["agent", "reload", agentId, "--json", "--home", paseoHome],
+              lifetime.signal,
+            );
+          } finally {
+            refreshing.delete(agentId);
+          }
         } catch {
           // Put this session at the end so one busy or unavailable session cannot hold up the others.
-          const current = openedLogins.get(agentId);
-          if (
-            current === login ||
-            (current?.accountId === login.accountId && current.expiresAt === expiry)
-          ) {
+          if (openedLogins.get(agentId) === login && !lifetime.signal.aborted) {
+            const delay = login.retry?.expiry === expiry
+              ? Math.min(login.retry.delay * 2, 10 * 60_000)
+              : 60_000;
+            login.retry = { expiry, delay, after: Date.now() + delay };
             openedLogins.delete(agentId);
             openedLogins.set(agentId, login);
+            console.info(`[aster] Claude 재연결을 ${delay / 1000}초 후 다시 시도합니다.`);
           }
-          if (!lifetime.signal.aborted)
-            console.info("[aster] Claude 재연결을 다음 인증 확인에서 다시 시도합니다.");
-        } finally {
-          refreshing.delete(agentId);
         }
         // At most one reopen per watcher pass; avoid a burst after a shared account refresh.
         break;

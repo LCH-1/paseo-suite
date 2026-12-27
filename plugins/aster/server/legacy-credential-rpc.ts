@@ -35,6 +35,7 @@ export interface Connection {
   getDaemonConfig: DaemonClient["getDaemonConfig"];
   patchDaemonConfig: DaemonClient["patchDaemonConfig"];
   listPlugins: DaemonClient["listPlugins"];
+  fetchAgent?: DaemonClient["fetchAgent"];
   listUsageReports?(options: {
     forceRefresh?: boolean;
   }): Promise<{ reports: unknown[] }>;
