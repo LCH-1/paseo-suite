@@ -210,6 +210,31 @@ export function requireMatch(roots, dir = profileDirectory()) {
 }
 
 const scriptPath = /^\/_expo\/static\/js\/web\/index-[a-f0-9]{32}\.js$/;
+// Follow the entry point, since older hashed files can coexist with the new release.
+const chunkPath =
+  /^\/_expo\/static\/(?:js\/web\/[\w.-]+-[a-f0-9]{32}\.js|css\/[\w.-]+-[a-f0-9]{32}\.css)$/;
+function linkedChunks(dist, index, script, bundle) {
+  const files = new Map([[script, hash(bundle)]]);
+  const pending = [index, bundle];
+  while (pending.length) {
+    const source = pending.pop().toString("utf8");
+    for (const [, name] of source.matchAll(
+      /["'](\/_expo\/static\/[\w./-]+\.(?:js|css))["']/g,
+    )) {
+      if (!chunkPath.test(name))
+        throw Error("지원하지 않는 추가 파일 경로 · " + name);
+      if (files.has(name)) continue;
+      const data = readFileSync(path.join(dist, name));
+      if (!data.length) throw Error("내용이 없는 추가 파일 · " + name);
+      files.set(name, hash(data));
+      if (name.endsWith(".js")) pending.push(data);
+    }
+  }
+  files.delete(script);
+  return Object.fromEntries(
+    [...files.keys()].sort().map((name) => [name, files.get(name)]),
+  );
+}
 const expectedMarkers = [
   "sidebar-project-window-fold-controls",
   "sidebar-collapse-all-hosts",
@@ -265,6 +290,7 @@ export function inspectBuild({ platform, dist, resources }) {
     script,
     indexSha256: hash(index),
     scriptSha256: hash(bundle),
+    chunks: linkedChunks(dist, index, script, bundle),
   };
   if (platform === "desktop")
     result.nativeSha256 = nativeDesktopModule(resources);
@@ -278,7 +304,8 @@ export function inspectBuild({ platform, dist, resources }) {
 export function verifyInstalled(expected, options) {
   const actual = inspectBuild(options);
   for (const key of Object.keys(actual))
-    if (expected[key] !== actual[key]) throw Error("설치본 불일치 · " + key);
+    if (JSON.stringify(expected[key]) !== JSON.stringify(actual[key]))
+      throw Error("설치본 불일치 · " + key);
   if (options.platform === "desktop") {
     if (readJson(options.settings).settings?.updates?.mode !== "off")
       throw Error("관리 PC의 자동 확인 설정을 점검해 주세요.");
@@ -315,11 +342,20 @@ export function verifyPreview(
     !source ||
     source !== saved.source ||
     build?.platform !== "pwa" ||
-    !scriptPath.test(build.script)
+    !scriptPath.test(build.script) ||
+    !build.chunks ||
+    typeof build.chunks !== "object" ||
+    Array.isArray(build.chunks) ||
+    !Object.keys(build.chunks).every(
+      (name) => chunkPath.test(name) && name !== build.script,
+    )
   )
     throw Error("검토한 후보와 미리보기 버전이 다릅니다.");
   const slot = live ? "live" : "preview";
-  const script = "." + build.script;
+  const assets = [
+    "." + build.script,
+    ...Object.keys(build.chunks).map((name) => "." + name),
+  ];
   const command =
     "set -eu; cd .local/share/paseo-suite-pwa; " +
     'test "$(readlink ' +
@@ -329,25 +365,23 @@ export function verifyPreview(
     '"; ' +
     "cd releases/" +
     release +
-    "; sha256sum index.html " +
-    script +
-    " manifest.json; " +
-    "if test -f " +
-    script +
-    ".gz; then gzip -dc " +
-    script +
-    ".gz | sha256sum; else sha256sum " +
-    script +
-    "; fi";
+    "; sha256sum index.html manifest.json; " +
+    "for file in " +
+    assets.join(" ") +
+    '; do sha256sum "$file"; ' +
+    'if test -f "$file.gz"; then gzip -t "$file.gz"; gzip -dc "$file.gz" | sha256sum; ' +
+    'else sha256sum "$file"; fi; done';
   const digests = readRemote(command)
     .trim()
     .split(/\r?\n/)
     .map((line) => line.split(/\s+/)[0]);
   const expected = [
     build.indexSha256,
-    build.scriptSha256,
     build.manifestSha256,
-    build.scriptSha256,
+    ...[build.scriptSha256, ...Object.values(build.chunks)].flatMap((sha) => [
+      sha,
+      sha,
+    ]),
   ];
   if (
     !expected.every((x) => /^[a-f0-9]{64}$/.test(x)) ||

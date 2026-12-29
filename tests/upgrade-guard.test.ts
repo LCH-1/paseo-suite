@@ -219,16 +219,23 @@ test("업로드한 PWA에 대해 다른 호스트·오래된 후보·다른 압�
     indexSha256: "a".repeat(64),
     scriptSha256: "b".repeat(64),
     manifestSha256: "c".repeat(64),
+    chunks: {
+      ["/_expo/static/js/web/ko-" + "2".repeat(32) + ".js"]: "f".repeat(64),
+    },
     script: "/_expo/static/js/web/index-" + "1".repeat(32) + ".js",
   };
   const output = [
     build.indexSha256,
-    build.scriptSha256,
     build.manifestSha256,
     build.scriptSha256,
+    build.scriptSha256,
+    ...Object.values(build.chunks),
+    ...Object.values(build.chunks),
   ].join("  file\n");
   const read = (cmd: string) => {
     assert.match(cmd, /readlink preview\/current/);
+    assert.match(cmd, /ko-2{32}\.js/);
+    assert.match(cmd, /gzip -t/);
     return output;
   };
   rememberPreview(dir, host, release, source, build);
@@ -254,6 +261,72 @@ test("업로드한 PWA에 대해 다른 호스트·오래된 후보·다른 압�
     () => verifyPreview(dir, host, release, source, () => output.slice(0, -5)),
     /정적 파일/,
   );
+});
+
+test("신뢰할 수 없는 미리보기 경로는 원격으로 보내지 않는다", (t) => {
+  const dir = temp(t),
+    id = "b".repeat(64);
+  const script = "/_expo/static/js/web/index-" + "1".repeat(32) + ".js";
+  let called = false;
+  for (const file of ["../other.js", "/_expo/static/js/web/x;bad.js", script]) {
+    rememberPreview(dir, "host", id, id, {
+      platform: "pwa",
+      script,
+      chunks: { [file]: id },
+    });
+    assert.throws(
+      () =>
+        verifyPreview(dir, "host", id, id, () => {
+          called = true;
+          return "";
+        }),
+      /미리보기/,
+    );
+  }
+  assert.equal(called, false);
+});
+
+test("진입점과 연결된 런타임·스타일·중첩 지연 로딩 파일만 검증한다", (t) => {
+  const { entry, options } = mockBuild(t);
+  const chunk = (name: string) =>
+    "/_expo/static/js/web/" + name + "-" + "e".repeat(32) + ".js";
+  const runtime = chunk("__common"),
+    zip = chunk("folder-archive"),
+    locale = chunk("ko");
+  const css = "/_expo/static/css/xterm-" + "3".repeat(32) + ".css";
+  const file = (relative: string) => path.join(options.dist, relative);
+  mkdirSync(path.dirname(file(css)), { recursive: true });
+  writeFileSync(file(css), "style");
+  writeFileSync(file(runtime), "js");
+  writeFileSync(
+    file("index.html"),
+    readFileSync(file("index.html"), "utf8") +
+      '<script src="' +
+      runtime +
+      '"></script><link href="' +
+      css +
+      '">',
+  );
+  writeFileSync(
+    entry,
+    readFileSync(entry, "utf8") + JSON.stringify({ paths: { zip } }),
+  );
+  writeFileSync(file(zip), JSON.stringify({ paths: { locale } }));
+  writeFileSync(file(locale), JSON.stringify({ paths: { zip } }));
+  const expected = inspectBuild(options);
+  assert.deepEqual(
+    Object.keys(expected.chunks),
+    [css, runtime, zip, locale].sort(),
+  );
+  writeFileSync(file(chunk("unused")), "old release");
+  assert.deepEqual(
+    verifyInstalled(JSON.parse(JSON.stringify(expected)), options),
+    expected,
+  );
+  writeFileSync(file(locale), "changed");
+  assert.throws(() => verifyInstalled(expected, options), /chunks/);
+  rmSync(file(zip));
+  assert.throws(() => inspectBuild(options), /folder-archive/);
 });
 
 function mockBuild(t: TestContext) {
