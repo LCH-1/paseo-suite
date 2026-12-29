@@ -357,8 +357,12 @@ function Invoke-SuiteSetup {
             return
         }
         $installer = Save-SuiteRelease $release
-        # Use the verified release helper for future scheduled checks, never a token or dev path.
-        Copy-Item -LiteralPath (Join-Path ([IO.Path]::GetDirectoryName($installer)) 'install.ps1') -Destination (Join-Path $script:UpdaterRoot 'install.ps1') -Force
+        # The release may predate managed review. Downloading it must not replace
+        # the enrolled updater, even if the installer is later held or never run.
+        $guard = Join-Path (Split-Path -Parent $script:UpdaterRoot) 'upgrade-guard'
+        if (-not (Test-Path -LiteralPath $guard)) {
+            Copy-Item -LiteralPath (Join-Path ([IO.Path]::GetDirectoryName($installer)) 'install.ps1') -Destination (Join-Path $script:UpdaterRoot 'install.ps1') -Force
+        }
         $status = if ($DownloadOnly) { 'downloaded' } else { Invoke-SuiteInstaller $installer }
         if ($status -eq 'installed') {
             $actual = Get-InstalledSuiteVersion

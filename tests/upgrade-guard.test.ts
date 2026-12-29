@@ -444,3 +444,72 @@ test(
     assert.throws(probe);
   },
 );
+
+test(
+  "관리 PC는 다운로드와 승인 보류 뒤에도 기존 업데이트 검사를 유지한다",
+  { skip: process.platform !== "win32" },
+  (t) => {
+    const directory = temp(t);
+    const run = () =>
+      execFileSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          [
+            "$ErrorActionPreference='Stop'",
+            ". $env:SUITE_TEST_INSTALL",
+            "$Action='Update'",
+            "$script:UpdaterRoot=Join-Path $env:SUITE_TEST_TMP 'updater'",
+            "function Assert-SuiteUserScope {}",
+            "function Get-SuiteRelease { [pscustomobject]@{Version=[version]'2.0.0';Tag='v2.0.0'} }",
+            "function Get-InstalledSuiteVersion { [version]'1.0.0' }",
+            "function Save-SuiteRelease { Join-Path $env:SUITE_TEST_TMP 'release/setup.exe' }",
+            "function Test-SuiteRunning { $true }",
+            "function Remove-SuiteDownloads {}",
+            "function Set-SuiteAutoUpdate { throw 'unexpected scheduling' }",
+            "function Start-Process { throw 'unexpected installation' }",
+            "$DownloadOnly=[bool]($env:SUITE_TEST_MODE -eq 'download')",
+            "Invoke-SuiteSetup",
+          ].join("; "),
+        ],
+        {
+          env: {
+            ...process.env,
+            SUITE_TEST_INSTALL: path.resolve("tools/install.ps1"),
+            SUITE_TEST_TMP: directory,
+            SUITE_TEST_MODE: mode,
+          },
+          windowsHide: true,
+          stdio: "pipe",
+        },
+      );
+    let mode = "download";
+    const release = path.join(directory, "release");
+    mkdirSync(release);
+    const updater = path.join(directory, "updater");
+    mkdirSync(updater);
+    const current = path.join(updater, "install.ps1");
+    const installer = path.join(release, "setup.exe");
+    writeFileSync(installer, "example");
+    writeFileSync(path.join(release, "install.ps1"), "release");
+    run();
+    assert.equal(readFileSync(current, "utf8"), "release");
+    writeFileSync(current, "reviewed");
+    const dir = path.join(directory, "upgrade-guard");
+    const snapshot = capture(fixture(t).roots);
+    initialize(dir, snapshot);
+    run();
+    assert.equal(readFileSync(current, "utf8"), "reviewed");
+    mode = "install";
+    assert.throws(run, /Managed installation held/);
+    assert.equal(readFileSync(current, "utf8"), "reviewed");
+    const hash = createHash("sha256")
+      .update(readFileSync(installer))
+      .digest("hex");
+    recordInstaller(dir, snapshot.digest, hash);
+    assert.match(run().toString(), /Suite pending/);
+    assert.equal(readFileSync(current, "utf8"), "reviewed");
+  },
+);
