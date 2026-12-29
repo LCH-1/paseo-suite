@@ -70,11 +70,18 @@ export const requests = [
   rule(
     "05",
     "직접 바꾼 세션 이름을 사이드바·탭·창·작업 표시줄에 즉시 일치시킨다.",
-    "이름을 연속 변경하고 호스트가 다시 연결된 뒤에도 창 제목을 대조한다.",
+    "이름을 연속 변경하고 재연결한 뒤 탭·툴팁·창 제목을 대조한다. 프로젝트 이름은 별도 줄로 두고 원래 대화 제목이 붙지 않는지 본다.",
     app("plugins/agent-tab-titles/use-title.ts"),
     app("screens/workspace/workspace-tab-title.tsx"),
     suite("plugins/ui/modules/titles/client/controller.ts"),
     tabs("metadata.js"),
+    ...["client.js", "index.client.js"].map((name) =>
+      tabs(
+        name,
+        "readWorkspaceTitle(titleTarget, settings.workspaceTitleSource)",
+        "label: sidebarLabel, tooltip: sidebarLabel",
+      ),
+    ),
   ),
   rule(
     "06",

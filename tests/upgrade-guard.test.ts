@@ -153,6 +153,30 @@ test("저장소만 남고 화면이나 패키징 연결이 사라진 후보를 �
   assert.equal(requireMatch(roots, dir), base.digest);
 });
 
+test("탭 원본과 앱이 읽는 생성본에서 이름과 툴팁 연결을 모두 지켜야 한다", (t) => {
+  const { dir, roots } = fixture(t);
+  const original = capture(roots);
+  initialize(dir, original);
+  for (const name of ["client.js", "index.client.js"]) {
+    const file = path.join(roots.suite, "plugins/ui/modules/tabs", name);
+    const text = readFileSync(file, "utf8");
+    for (const marker of [
+      "readWorkspaceTitle(titleTarget, settings.workspaceTitleSource)",
+      "label: sidebarLabel, tooltip: sidebarLabel",
+    ]) {
+      writeFileSync(file, text.replaceAll(marker, "legacyLabel"));
+      const candidate = capture(roots);
+      const report = compare(original, candidate);
+      const title = report.changes.find((change) => change.id === "05");
+      assert.equal(title?.state, "구현 누락");
+      assert.ok(title.missing.some((f) => f.absent.includes(marker)));
+      assert.throws(() => requireMatch(roots, dir), /05/);
+      writeFileSync(file, text);
+    }
+  }
+  assert.equal(requireMatch(roots, dir), original.digest);
+});
+
 test("수정된 파일만 검토하고 보류·근거 누락·후보 교체와 오래된 결정을 거부한다", (t) => {
   const { dir, roots } = fixture(t);
   const previous = capture(roots);
