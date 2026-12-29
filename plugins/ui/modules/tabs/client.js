@@ -687,6 +687,19 @@
     else closeNative(item.tab.tabId, source);
     return true;
   }
+  function readWorkspaceTitle(target, workspaceTitleSource) {
+    const session = sessions.getState().sessions[target.serverId];
+    const agent = session?.agents.get(target.agentId) ?? session?.agentDetails.get(target.agentId);
+    if (agent?.workspaceId && agent.workspaceId !== target.workspaceId) return null;
+    const workspaces = session?.workspaces;
+    const direct = workspaces?.get(target.workspaceId);
+    const workspace = direct && (direct.id ?? target.workspaceId) === target.workspaceId
+      ? direct
+      : workspaces && [...workspaces.values()].find(item => item.id === target.workspaceId);
+    if (typeof workspace?.name !== "string" || !workspace.name) return null;
+    const branch = workspace.gitRuntime?.currentBranch?.trim();
+    return workspaceTitleSource === "branch" && branch && branch !== "HEAD" ? branch : workspace.name;
+  }
   presentationModule.WorkspaceTabPresentationResolver = function GlobalTabPresentation(props) {
     React.useSyncExternalStore(metadata.subscribe, metadata.revision, metadata.revision);
     React.useSyncExternalStore(model.subscribe, model.revision, model.revision);
@@ -697,12 +710,8 @@
     const titleTarget = draft ? null : entry ?? (props.tab.target?.kind === "agent"
       ? { serverId: props.serverId, workspaceId: props.workspaceId, agentId: props.tab.target.agentId }
       : null);
-    const readSidebarLabel = () => titleTarget && titleSelectors && settings
-      ? titleSelectors.selectAgentTabSidebarLabel({
-        session: sessions.getState().sessions[titleTarget.serverId],
-        context: titleTarget,
-        workspaceTitleSource: settings.workspaceTitleSource,
-      })
+    const readSidebarLabel = () => titleTarget && settings
+      ? readWorkspaceTitle(titleTarget, settings.workspaceTitleSource)
       : null;
     const readProjectLabel = () => titleTarget && titleSelectors && settings
       ? titleSelectors.selectAgentTabProjectLabel({
@@ -730,8 +739,7 @@
       children(presentation) {
         let titlePresentation = entry ? { ...presentation, isPreview: !entry.pinned } : presentation;
         if (sidebarLabel !== null) {
-          const label = projectLabel ? projectLabel + "-" + sidebarLabel : sidebarLabel;
-          titlePresentation = { ...titlePresentation, label, tooltip: label, titleState: "ready",
+          titlePresentation = { ...titlePresentation, label: sidebarLabel, tooltip: sidebarLabel, titleState: "ready",
             titleLines: projectLabel ? { primaryLabel: projectLabel, secondaryLabel: sidebarLabel,
               ...(presentation.completedAt != null ? { completedAt: presentation.completedAt } : {}) } : undefined };
         }

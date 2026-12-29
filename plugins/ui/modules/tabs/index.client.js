@@ -48,7 +48,7 @@ export default function contribute(client) {
   }
   if (!modules) throw new Error("Global Workspace Tabs: unsupported Paseo module exports");
   const leaseKey = "__PASEO_GLOBAL_TABS_LEASE__";
-  const revision = "6bc3099ea3f67850b663efbe5c0c177c397a5f65b4ea0c1eda422baaeb44bc00";
+  const revision = "884990ffd7aa02b6992694613c19614ee0a94ef2824f724ff8d363c9f1b5b631";
   let lease = globalThis[leaseKey];
   function retain(current) {
     const owner = Symbol();
@@ -1982,6 +1982,19 @@ export default function contribute(client) {
     else closeNative(item.tab.tabId, source);
     return true;
   }
+  function readWorkspaceTitle(target, workspaceTitleSource) {
+    const session = sessions.getState().sessions[target.serverId];
+    const agent = session?.agents.get(target.agentId) ?? session?.agentDetails.get(target.agentId);
+    if (agent?.workspaceId && agent.workspaceId !== target.workspaceId) return null;
+    const workspaces = session?.workspaces;
+    const direct = workspaces?.get(target.workspaceId);
+    const workspace = direct && (direct.id ?? target.workspaceId) === target.workspaceId
+      ? direct
+      : workspaces && [...workspaces.values()].find(item => item.id === target.workspaceId);
+    if (typeof workspace?.name !== "string" || !workspace.name) return null;
+    const branch = workspace.gitRuntime?.currentBranch?.trim();
+    return workspaceTitleSource === "branch" && branch && branch !== "HEAD" ? branch : workspace.name;
+  }
   presentationModule.WorkspaceTabPresentationResolver = function GlobalTabPresentation(props) {
     React.useSyncExternalStore(metadata.subscribe, metadata.revision, metadata.revision);
     React.useSyncExternalStore(model.subscribe, model.revision, model.revision);
@@ -1992,12 +2005,8 @@ export default function contribute(client) {
     const titleTarget = draft ? null : entry ?? (props.tab.target?.kind === "agent"
       ? { serverId: props.serverId, workspaceId: props.workspaceId, agentId: props.tab.target.agentId }
       : null);
-    const readSidebarLabel = () => titleTarget && titleSelectors && settings
-      ? titleSelectors.selectAgentTabSidebarLabel({
-        session: sessions.getState().sessions[titleTarget.serverId],
-        context: titleTarget,
-        workspaceTitleSource: settings.workspaceTitleSource,
-      })
+    const readSidebarLabel = () => titleTarget && settings
+      ? readWorkspaceTitle(titleTarget, settings.workspaceTitleSource)
       : null;
     const readProjectLabel = () => titleTarget && titleSelectors && settings
       ? titleSelectors.selectAgentTabProjectLabel({
@@ -2025,8 +2034,7 @@ export default function contribute(client) {
       children(presentation) {
         let titlePresentation = entry ? { ...presentation, isPreview: !entry.pinned } : presentation;
         if (sidebarLabel !== null) {
-          const label = projectLabel ? projectLabel + "-" + sidebarLabel : sidebarLabel;
-          titlePresentation = { ...titlePresentation, label, tooltip: label, titleState: "ready",
+          titlePresentation = { ...titlePresentation, label: sidebarLabel, tooltip: sidebarLabel, titleState: "ready",
             titleLines: projectLabel ? { primaryLabel: projectLabel, secondaryLabel: sidebarLabel,
               ...(presentation.completedAt != null ? { completedAt: presentation.completedAt } : {}) } : undefined };
         }

@@ -1085,8 +1085,8 @@ function harness(
         const workspace = session?.workspaces.get(context.workspaceId);
         if (!workspace?.name) return null;
         return workspaceTitleSource === "branch"
-          ? workspace.branch || workspace.name
-          : workspace.name;
+          ? workspace.gitRuntime?.currentBranch || workspace.name
+          : workspace.legacyTabTitle || workspace.name;
       },
       selectAgentTabProjectLabel({ session, context }) {
         return (
@@ -1687,7 +1687,7 @@ test("동일한 탭 표시 정보는 부모 재렌더링에도 같은 참조로 
   app.model.pin(app.model.preview().key);
   assert.equal(resolve(base).isPreview, false);
   app.session.workspaces.set("a", { name: "Renamed", projectName: "Project" });
-  assert.equal(resolve(base).label, "Project-Renamed");
+  assert.equal(resolve(base).label, "Renamed");
   app.session.workspaces.clear();
   const plain = resolve(base);
   assert.equal(resolve({ ...base }), plain);
@@ -1765,13 +1765,13 @@ test("열린 상단 탭과 창 제목은 상위 화면을 다시 렌더링하지
       ));
     });
     const labels = () => view.root.findAllByType("span").map((node) => node.children[0]);
-    assert.deepEqual(labels(), ["SCL-Before", "SCL-Before"]);
+    assert.deepEqual(labels(), ["Before", "Before"]);
     await act(async () => {
       const workspaces = new Map(app.session.workspaces);
       workspaces.set("a", { name: "After", projectName: "SCL" });
       app.replaceSessionMap({ host: { ...app.session, workspaces } });
     });
-    assert.deepEqual(labels(), ["SCL-After", "SCL-After"]);
+    assert.deepEqual(labels(), ["After", "After"]);
   } finally {
     await act(async () => view?.unmount());
     globalThis.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
@@ -2122,9 +2122,10 @@ function element(attributes = {}, parentElement = null, tagName = "DIV") {
 test("호스트 제목 resolver 설치와 무관하게 사이드바 이름·프로젝트·표시 설정 변경을 반영한다", () => {
   const app = harness(undefined, false, true);
   app.session.workspaces.set("a", {
-    name: "Renamed sidebar",
+    name: "배포",
     projectName: "Project",
-    branch: "feature/sidebar",
+    gitRuntime: { currentBranch: "feature/sidebar" },
+    legacyTabTitle: "Saved agent title · 배포",
   });
   app.session.agents.get("agent-a").title = "Saved agent title";
   app.render(app.props("a", [row("a")]));
@@ -2144,19 +2145,23 @@ test("호스트 제목 resolver 설치와 무관하게 사이드바 이름·프�
   }
   assert.deepEqual(JSON.parse(JSON.stringify(title().titleLines)), {
     primaryLabel: "Project",
-    secondaryLabel: "Renamed sidebar",
+    secondaryLabel: "배포",
   });
+  assert.equal(title().label, "배포");
+  assert.equal(title().tooltip, "배포");
   app.session.workspaces.set("a", {
     name: "Second name",
     projectName: "New project",
-    branch: "feature/sidebar",
+    gitRuntime: { currentBranch: " feature/sidebar " },
   });
-  assert.equal(title().label, "New project-Second name");
+  assert.equal(title().label, "Second name");
   assert.equal(title().tooltip, title().label);
   assert.equal(title().statusBucket, "running");
   assert.equal(title().isPreview, true);
   app.settings.workspaceTitleSource = "branch";
-  assert.equal(title().label, "New project-feature/sidebar");
+  assert.equal(title().label, "feature/sidebar");
+  app.session.workspaces.get("a").gitRuntime.currentBranch = "HEAD";
+  assert.equal(title().label, "Second name");
   assert.equal(app.session.agents.get("agent-a").title, "Saved agent title");
 });
 test("이름 projection은 native 완료 시각을 보존하며 완료 전 탭에는 시각을 추가하지 않는다", () => {
@@ -2206,7 +2211,7 @@ test("다른 호스트의 같은 workspace ID와 metadata 미확정 제목을 �
   });
   assert.equal(
     element.props.children({ label: "Saved", titleState: "ready" }).label,
-    "Remote-Remote name",
+    "Remote name",
   );
   app.sessionMap.remote.workspaces.clear();
   const fallback = app.presentation.WorkspaceTabPresentationResolver({
