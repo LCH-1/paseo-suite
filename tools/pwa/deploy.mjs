@@ -5,6 +5,15 @@ import { access, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  capture,
+  inspectBuild,
+  managedProfile,
+  profileDirectory,
+  rememberPreview,
+  requireMatch,
+  verifyPreview,
+} from "../upgrade/guard.mjs";
 
 const [phase, host, input, ...catalogFiles] = process.argv.slice(2);
 if (
@@ -32,6 +41,18 @@ function run(command, args, capture = false) {
 }
 const ssh = (command, capture) =>
   run("ssh", ["-o", "BatchMode=yes", host, command], capture);
+const dir = profileDirectory();
+const managed = phase !== "close-preview" && managedProfile(dir);
+const suite = path.resolve(here, "../..");
+const roots = {
+  suite,
+  core: path.resolve(
+    process.env.PASEO_CORE_ROOT ||
+      process.env.PASEO_CORE_DIR ||
+      path.join(suite, "../paseo-core"),
+  ),
+};
+let preview;
 let release = input;
 if (phase === "preview") {
   const dist = path.resolve(input);
@@ -85,6 +106,12 @@ if (phase === "preview") {
     dist,
     ...catalogFiles,
   ]);
+  // A changed candidate may be previewed before deciding whether to keep it.
+  if (managed)
+    preview = {
+      source: capture(roots).digest,
+      build: inspectBuild({ platform: "pwa", dist }),
+    };
   const local = await mkdtemp(path.join(tmpdir(), "paseo-pwa-"));
   let stage = "";
   try {
@@ -135,5 +162,13 @@ if (phase === "preview") {
 }
 if (!/^[a-f0-9]{64}$/.test(release))
   throw new Error("Expected the preview release SHA-256");
+const readRemote = (command) => ssh(command, true);
+const source = managed && phase === "live" ? requireMatch(roots, dir) : null;
+if (source) verifyPreview(dir, host, release, source, readRemote);
 ssh(`bash ${base}/tools/${release}/serve-tailnet.sh ${phase} ${release}`);
+if (preview) {
+  rememberPreview(dir, host, release, preview.source, preview.build);
+  verifyPreview(dir, host, release, preview.source, readRemote);
+}
+if (source) verifyPreview(dir, host, release, source, readRemote, true);
 console.log(`Release ${release}`);

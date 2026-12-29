@@ -1,0 +1,373 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test, { type TestContext } from "node:test";
+import {
+  approve,
+  capture,
+  compare,
+  initialize,
+  inspectBuild,
+  managedProfile,
+  profileDirectory,
+  recordInstaller,
+  rememberPreview,
+  requireMatch,
+  verifyInstalled,
+  verifyPreview,
+} from "../tools/upgrade/guard.mjs";
+import { requests } from "../tools/upgrade/requests.mjs";
+
+function temp(t: TestContext) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "paseo-guard-"));
+  t.after(() => {
+    assert.equal(path.dirname(path.resolve(dir)), path.resolve(os.tmpdir()));
+    assert.ok(path.basename(dir).startsWith("paseo-guard-"));
+    rmSync(dir, { force: true, recursive: true });
+  });
+  return dir;
+}
+
+function fixture(t: TestContext) {
+  const root = temp(t);
+  const roots = {
+    core: path.join(root, "core"),
+    suite: path.join(root, "suite"),
+  };
+  const dir = path.join(root, "profile");
+  // No live checkout or account data. Keep the source witnesses independent for each case.
+  for (const { files } of requests) {
+    for (const file of files) {
+      const name = path.join(root, file.root, file.path);
+      mkdirSync(path.dirname(name), { recursive: true });
+      writeFileSync(
+        name,
+        ["implementation", ...file.markers].join("\n") + "\n",
+        { flag: "a" },
+      );
+    }
+  }
+  return { root, dir, roots };
+}
+
+test("관리하지 않는 설치본에는 기본 정책을 강제하지 않고 등록 기준은 덮어쓰지 않는다", (t) => {
+  const { dir, roots } = fixture(t);
+  assert.equal(
+    profileDirectory({ LOCALAPPDATA: path.dirname(dir) }),
+    path.join(path.dirname(dir), "PaseoSuite", "upgrade-guard"),
+  );
+  assert.equal(requireMatch(roots, dir), null);
+  const candidate = capture(roots);
+  assert.deepEqual(candidate.missing, []);
+  initialize(dir, candidate);
+  assert.equal(requireMatch(roots, dir), candidate.digest);
+  assert.throws(() => initialize(dir, candidate), /EEXIST/);
+  writeFileSync(path.join(dir, "reference.json"), '{"version":1,"items":[]}');
+  assert.throws(() => requireMatch(roots, dir), /기준/);
+});
+
+test("각 요청의 구현 삭제를 차단하며 요청 자체도 비교 대상에서 빠지지 않는다", (t) => {
+  const { dir, root, roots } = fixture(t);
+  const previous = capture(roots);
+  assert.deepEqual(
+    requests.slice(0, 27).map((rule) => rule.id),
+    Array.from({ length: 27 }, (_, i) => String(i + 1).padStart(2, "0")),
+  );
+  initialize(dir, previous);
+  for (const rule of requests) {
+    const file = rule.files[0];
+    const name = path.join(root, file.root, file.path);
+    const data = readFileSync(name);
+    rmSync(name);
+    const report = compare(previous, capture(roots));
+    assert.equal(
+      report.changes.find((c) => c.id === rule.id)?.state,
+      "구현 누락",
+    );
+    assert.throws(
+      () => requireMatch(roots, dir),
+      new RegExp(rule.id + " 구현 누락"),
+    );
+    writeFileSync(name, data);
+  }
+  const removed = capture(roots, requests.slice(1));
+  const report = compare(previous, removed);
+  assert.deepEqual(report.blockedIds, ["01"]);
+  assert.throws(
+    () =>
+      approve(dir, removed, {
+        ...report,
+        decisions: [{ id: "01", choice: "교체", evidence: "시험" }],
+      }),
+    /누락/,
+  );
+  assert.throws(() => capture(roots, [...requests, requests[0]]), /중복/);
+});
+
+test("저장소만 남고 화면이나 패키징 연결이 사라진 후보를 차단한다", (t) => {
+  const { roots, dir } = fixture(t);
+  const base = capture(roots);
+  initialize(dir, base);
+  for (const [id, relative, token] of [
+    ["02", "desktop/scripts/after-pack.js", "buildWindowsVirtualDesktop("],
+    [
+      "07",
+      "app/src/components/sidebar-workspace-list.tsx",
+      "SidebarWorkspaceGroupSection",
+    ],
+    [
+      "07",
+      "app/src/components/sidebar/sidebar-workspace-menu.tsx",
+      "useSidebarWorkspaceGroupPages",
+    ],
+    [
+      "08",
+      "app/src/components/sidebar/workspaces-section-header.tsx",
+      "sidebar-collapse-all-hosts",
+    ],
+    [
+      "18",
+      "app/src/provider-selection/model-catalog.ts",
+      "astra|sol|terra|luna",
+    ],
+  ]) {
+    const file = path.join(roots.core, "packages", relative);
+    const old = readFileSync(file, "utf8");
+    writeFileSync(file, old.replaceAll(token, "removed"));
+    const current = capture(roots);
+    assert.ok(
+      current.missing.some((f) => f.id === id && f.absent.includes(token)),
+    );
+    assert.throws(() => initialize(path.join(dir, "copy"), current), /누락/);
+    writeFileSync(file, old);
+  }
+  assert.equal(requireMatch(roots, dir), base.digest);
+});
+
+test("수정된 파일만 검토하고 보류·근거 누락·후보 교체와 오래된 결정을 거부한다", (t) => {
+  const { dir, roots } = fixture(t);
+  const previous = capture(roots);
+  initialize(dir, previous);
+  const file = path.join(
+    roots.core,
+    "packages/app/src/command-center/search.ts",
+  );
+  const old = readFileSync(file, "utf8");
+  writeFileSync(file, old.replaceAll("\n", "\r\n"));
+  assert.equal(requireMatch(roots, dir), previous.digest);
+  writeFileSync(file, old + "updated");
+  const current = capture(roots);
+  const report = compare(previous, current);
+  assert.deepEqual(report.blockedIds, ["10"]);
+  const decision = {
+    id: "10",
+    choice: "유지",
+    evidence: "검색 결과 첫 프로젝트 선택 시험",
+  };
+  const review = { from: report.from, to: report.to, decisions: [decision] };
+  assert.throws(() => approve(dir, current, { ...review, decisions: [] }));
+  for (const invalid of [
+    { choice: "보류" },
+    { choice: "전체" },
+    { evidence: "  " },
+    { id: "09" },
+  ])
+    assert.throws(() =>
+      approve(dir, current, {
+        ...review,
+        decisions: [{ ...decision, ...invalid }],
+      }),
+    );
+  writeFileSync(file, old + "another");
+  assert.throws(() => approve(dir, capture(roots), review));
+  assert.equal(managedProfile(dir)?.digest, previous.digest);
+  writeFileSync(file, old + "updated");
+  approve(dir, current, review);
+  assert.equal(requireMatch(roots, dir), current.digest);
+  assert.throws(() => approve(dir, current, review));
+  const replaced = capture(
+    roots,
+    requests.map((r) =>
+      r.id === "10" ? { ...r, expected: "변경된 검색 기준" } : r,
+    ),
+  );
+  const next = { ...compare(current, replaced), decisions: [decision] };
+  assert.throws(() => approve(dir, replaced, next), /기존/);
+  approve(dir, replaced, {
+    ...next,
+    decisions: [{ ...decision, choice: "교체" }],
+  });
+  assert.equal(managedProfile(dir)?.digest, replaced.digest);
+});
+
+test("업로드한 PWA에 대해 다른 호스트·오래된 후보·다른 압축 파일을 구분한다", (t) => {
+  const dir = temp(t),
+    host = "test-host",
+    release = "e".repeat(64),
+    source = "d".repeat(64);
+  const build = {
+    platform: "pwa",
+    indexSha256: "a".repeat(64),
+    scriptSha256: "b".repeat(64),
+    manifestSha256: "c".repeat(64),
+    script: "/_expo/static/js/web/index-" + "1".repeat(32) + ".js",
+  };
+  const output = [
+    build.indexSha256,
+    build.scriptSha256,
+    build.manifestSha256,
+    build.scriptSha256,
+  ].join("  file\n");
+  const read = (cmd: string) => {
+    assert.match(cmd, /readlink preview\/current/);
+    return output;
+  };
+  rememberPreview(dir, host, release, source, build);
+  assert.deepEqual(verifyPreview(dir, host, release, source, read), build);
+  assert.deepEqual(
+    verifyPreview(
+      dir,
+      host,
+      release,
+      source,
+      (cmd: string) => {
+        assert.match(cmd, /readlink live\/current/);
+        return output;
+      },
+      true,
+    ),
+    build,
+  );
+  assert.throws(() => verifyPreview(dir, "other-host", release, source, read));
+  assert.throws(() => verifyPreview(dir, host, "f".repeat(64), source, read));
+  assert.throws(() => verifyPreview(dir, host, release, "changed", read));
+  assert.throws(
+    () => verifyPreview(dir, host, release, source, () => output.slice(0, -5)),
+    /정적 파일/,
+  );
+});
+
+function mockBuild(t: TestContext) {
+  const dir = temp(t),
+    dist = path.join(dir, "app-dist");
+  const script = "/_expo/static/js/web/index-" + "9".repeat(32) + ".js";
+  const entry = path.join(dist, script),
+    settings = path.join(dir, "desktop-settings.json");
+  mkdirSync(path.dirname(entry), { recursive: true });
+  writeFileSync(
+    path.join(dist, "index.html"),
+    '<script src="' + script + '"></script>',
+  );
+  writeFileSync(
+    entry,
+    [
+      "sidebar-project-window-fold-controls",
+      "sidebar-collapse-all-hosts",
+      "sidebar-workspace-group-menu-",
+      "sidebar-workspace-group-unassign",
+      "sidebar-project-workspace-groups",
+      "useProjectWorkspaceDrop",
+      "Ctrl+Shift+F",
+      "Ctrl+Alt+Shift+F",
+      "sidebar-usage-meter",
+      "astra|sol|terra|luna",
+      "WIDE_CONVERSATION_MAX_WIDTH",
+    ].join(" "),
+  );
+  const native = path.join(dir, "windows_virtual_desktop.node");
+  const data = Buffer.alloc(256);
+  data.write("MZ");
+  data.writeUInt32LE(128, 60);
+  data.write("PE", 128);
+  data.writeUInt16LE(0x8664, 132);
+  data.write("napi_register_module_v1", 160);
+  writeFileSync(native, data);
+  writeFileSync(
+    settings,
+    JSON.stringify({ settings: { updates: { mode: "off" } } }),
+  );
+  return {
+    entry,
+    native,
+    options: {
+      platform: "desktop",
+      resources: dir,
+      dist,
+      settings,
+      loaded: script,
+    },
+  };
+}
+test("실제 진입점·가상 데스크톱 모듈·설정 및 로드된 스크립트를 모두 대조한다", (t) => {
+  const { entry, native, options } = mockBuild(t);
+  const expected = inspectBuild(options);
+  assert.deepEqual(verifyInstalled(expected, options), expected);
+  assert.throws(
+    () => verifyInstalled(expected, { ...options, loaded: "older.js" }),
+    /실행/,
+  );
+  assert.throws(() => inspectBuild({ ...options, platform: "pwa" }), /릴레이/);
+  writeFileSync(
+    options.settings,
+    JSON.stringify({ settings: { updates: { mode: "automatic" } } }),
+  );
+  assert.throws(() => verifyInstalled(expected, options), /관리 PC/);
+  writeFileSync(entry, "changed", { flag: "a" });
+  assert.throws(() => verifyInstalled(expected, options), /scriptSha256/);
+  writeFileSync(native, "bad native binary");
+  assert.throws(() => inspectBuild(options), /가상 데스크톱/);
+  rmSync(native);
+  assert.throws(() => inspectBuild(options), /windows_virtual_desktop/);
+  writeFileSync(entry, "sidebar-project-workspace-groups");
+  assert.throws(() => inspectBuild(options), /기능 누락/);
+});
+
+test(
+  "Windows 설치 도우미는 관리 PC에서만 검증한 설치 파일을 허용한다",
+  { skip: process.platform !== "win32" },
+  (t) => {
+    const { dir, root, roots } = fixture(t);
+    const file = path.join(root, "sample.exe");
+    writeFileSync(file, "test installer");
+    const sha = createHash("sha256").update(readFileSync(file)).digest("hex");
+    const snapshot = capture(roots);
+    const script = path.resolve("tools/install.ps1");
+    const probe = () =>
+      execFileSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          "$ErrorActionPreference='Stop'; . $env:SUITE_TEST_INSTALL; $Action='Update'; Assert-SuiteReviewedInstaller -Installer $env:SUITE_TEST_FILE -Guard $env:SUITE_TEST_GUARD",
+        ],
+        {
+          env: {
+            ...process.env,
+            SUITE_TEST_INSTALL: script,
+            SUITE_TEST_FILE: file,
+            SUITE_TEST_GUARD: dir,
+          },
+          windowsHide: true,
+          stdio: "pipe",
+        },
+      );
+    probe();
+    initialize(dir, snapshot);
+    assert.throws(probe);
+    assert.throws(() => recordInstaller(dir, "wrong", sha));
+    recordInstaller(dir, snapshot.digest, sha);
+    probe();
+    writeFileSync(file, "other installer");
+    assert.throws(probe);
+  },
+);

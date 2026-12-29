@@ -114,16 +114,21 @@ function Assert-SuiteUserScope {
     }
 }
 
+function Get-SuiteFileDigest {
+    param([string]$File)
+    $stream = [IO.File]::OpenRead($File)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+    finally { $sha.Dispose(); $stream.Dispose() }
+}
+
 function Assert-SuiteChecksum {
     param([string]$File, [string]$Checksums)
     $name = [IO.Path]::GetFileName($File)
     $lines = @(Get-Content -LiteralPath $Checksums | Where-Object { $_ -match ('^[a-fA-F0-9]{64}  ' + [regex]::Escape($name) + '$') })
     if ($lines.Count -ne 1) { throw [IO.InvalidDataException]::new("Missing or duplicate SHA256: $name") }
     $expected = $lines[0].Substring(0, 64)
-    $stream = [IO.File]::OpenRead($File)
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try { $actual = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
-    finally { $sha.Dispose(); $stream.Dispose() }
+    $actual = Get-SuiteFileDigest $File
     if ($actual -ine $expected) {
         throw [IO.InvalidDataException]::new("SHA256 verification failed: $name")
     }
@@ -243,8 +248,25 @@ function Set-SuiteAutoUpdate {
     Write-Output 'Automatic updates enabled for this Windows user (every 30 minutes and at login). Running Paseo processes defer installation.'
 }
 
+function Assert-SuiteReviewedInstaller {
+    param([string]$Installer, [string]$Guard = (Join-Path (Split-Path -Parent $script:UpdaterRoot) 'upgrade-guard'))
+    # Only enrolled profiles have this folder. An explicitly requested rollback stays available.
+    if ($Action -eq 'Rollback' -or -not (Test-Path -LiteralPath $Guard)) { return }
+    $reference = Get-Content -LiteralPath (Join-Path $Guard 'reference.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $digest = (Get-SuiteFileDigest $Installer).ToLowerInvariant()
+    $proof = Join-Path $Guard ("installers/" + $digest + ".json")
+    if (-not (Test-Path -LiteralPath $proof -PathType Leaf)) {
+        throw 'Managed installation held. Verify this exact installer against the saved requests first.'
+    }
+    $checked = Get-Content -LiteralPath $proof -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($reference.digest -notmatch '^[0-9a-f]{64}$' -or $checked.source -cne $reference.digest -or $checked.installer -cne $digest) {
+        throw 'The installer or the reviewed requests have changed.'
+    }
+}
+
 function Invoke-SuiteInstaller {
     param([string]$Installer)
+    Assert-SuiteReviewedInstaller $Installer
     # Recheck immediately before NSIS; its customCheckAppRunning guards the startup race too.
     if (Test-SuiteRunning) { return 'pending' }
     $process = Start-Process -FilePath $Installer -ArgumentList '/S /currentuser' -WindowStyle Hidden -Wait -PassThru

@@ -11,11 +11,22 @@ const base = yaml.parse(
     "utf8",
   ),
 );
+const afterPack = requireCore(
+  path.join(core, "packages/desktop/scripts/after-pack.js"),
+).default;
 module.exports = {
   ...base,
-  afterPack: requireCore(
-    path.join(core, "packages/desktop/scripts/after-pack.js"),
-  ).default,
+  async afterPack(context) {
+    await afterPack(context);
+    if (context.electronPlatformName !== "win32") return;
+    const guard = await import("./upgrade/guard.mjs");
+    const roots = { core, suite: root };
+    if (!guard.requireMatch(roots)) return;
+    const resources = path.join(context.appOutDir, "resources");
+    const dist = path.join(resources, "app-dist");
+    guard.inspectBuild({ platform: "desktop", dist, resources });
+    guard.checkTabModules(roots, dist);
+  },
   afterSign: requireCore(
     path.join(core, "packages/desktop/scripts/after-sign.js"),
   ).default,

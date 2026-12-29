@@ -134,6 +134,26 @@ npm run smoke
 
 배포 파일은 `dist/installers`에 생성됩니다. 검증이 끝난 본체 커밋·플러그인 해시를 고정한 뒤 공개 Suite Release에 올립니다. 공개 포크의 기존 기본 브랜치 이력을 덮어쓰지 않고 검증한 본체를 별도의 릴리스 태그로 고정합니다.
 
+## 관리 설치본의 업데이트 검증
+
+`tools/upgrade/requests.mjs`는 창·세션·메뉴·계정·터미널·파일 전송·PWA에 관한 27개 요청의 현재 선택과 검증 방법을 담습니다. 요청이 바뀌면 기존 번호를 유지하고 기대 동작과 검증 대상을 함께 고칩니다. 별도 등록을 하지 않은 설치본은 기존 설치와 업데이트 흐름을 사용합니다.
+
+관리 PC에서는 실제 운영 계열의 Core와 Suite를 함께 지정합니다. 예를 들어 PowerShell에서 `$env:PASEO_CORE_ROOT`에 Core 작업 폴더를 설정합니다. Suite 0.21.6 렌더러를 빌드할 때는 `PASEO_SUITE_STABLE_IDS=1`을 사용합니다. 데스크톱에서는 `PASEO_WEB_PLATFORM=electron`을 사용하고 PWA에서는 이 변수를 비운 뒤 `EXPO_PUBLIC_SAME_ORIGIN_RELAY=1`을 지정합니다.
+
+1. 격리 시험으로 확인한 기준 버전에서 한 번만 `npm.cmd run upgrade:check -- init`을 실행합니다. 관리 기준은 `%LOCALAPPDATA%\PaseoSuite\upgrade-guard`에 저장합니다. 새 버전에 맞추려고 기존 기준을 지우지 않습니다. 별도 검증용 폴더는 Node 도구에서 `PASEO_SUITE_GUARD_DIR`로 지정할 수 있습니다.
+2. 업데이트 전 `npm.cmd run upgrade:check -- check --report review.json`으로 후보를 비교합니다. 변경된 파일과 누락된 연결을 확인하고 사용자가 볼 차이를 항목별로 설명합니다. 각 항목의 `choice`는 기본값인 `보류`에서 `유지`나 `교체`로 바꾸고, `evidence`에 검증 근거를 남깁니다. 기존 동작을 유지할 때는 후보를 먼저 보완합니다. 요청을 교체할 때는 사용자의 선택을 반영해 목록을 고친 뒤 비교표를 다시 생성합니다.
+3. 검증한 변경만 `npm.cmd run upgrade:check -- approve --review review.json`으로 확정합니다. 기준과 후보가 달라지거나 삭제·누락·보류가 있으면 전환을 막습니다. 이전 기준과 선택은 관리 폴더에 보관합니다. 소스 일치는 실사용 검증을 대신할 수 없습니다.
+4. 관리 환경의 Windows 패키징과 NAS PWA 운영 전환은 기준을 검사합니다. PWA는 같은 호스트에서 확인한 미리보기와 실제 제공 파일을 전환 전후로 대조합니다. Windows 설치 도우미는 검증한 설치 파일의 해시를 대조하며 명시적인 이전 버전 복구는 허용합니다.
+
+별도 패치 경로에서도 후보와 실행본을 대조합니다. 아래 경로 변수는 실제 후보·설치본과 창이 읽은 스크립트 경로를 가리켜야 합니다. `$loaded`에는 열린 창에서 확인한 `/_expo/static/js/web/index-….js` 경로를 전달합니다.
+
+```powershell
+npm.cmd run upgrade:check -- stage --platform desktop --dist $dist --resources $resources --manifest candidate.json
+npm.cmd run upgrade:check -- verify --platform desktop --dist $installedDist --resources $installedResources --manifest candidate.json --settings $settings --loaded $loaded
+```
+
+Windows 설치 파일을 등록할 때는 그 파일을 격리 설치하고 두 명령 모두에 `--installer $installer`를 추가합니다. PWA는 `--platform pwa`로 바꾸고 `--resources`와 `--settings`를 생략합니다. 외부 설치 프로그램을 직접 실행하거나 예전 배포 스크립트로 파일을 교체하면 이 검사 경로를 거치지 않습니다. 호스트별 실행 버전과 플러그인, 창·초안·작업 유지 및 오류를 따로 점검합니다. 오프라인 호스트는 재접속 후 같은 절차를 진행합니다.
+
 ## 작업공간
 
 작업공간은 본체, UI, Aster, Settings Sync, 통합·배포의 다섯 역할을 기준으로 관리합니다. 새 작업은 위 표의 경로에서 이어갑니다. 이전 대화는 역할별 보관 대상으로 연결하며 대화 내용을 물리적으로 합치거나 삭제하지 않습니다. 실행 중인 세션과 열린 대화 탭은 정리 과정에서 종료하지 않습니다.
