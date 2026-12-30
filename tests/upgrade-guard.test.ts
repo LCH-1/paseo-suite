@@ -130,6 +130,26 @@ test("저장소만 남고 화면이나 패키징 연결이 사라진 후보를 �
       "useSidebarWorkspaceGroupPages",
     ],
     [
+      "07",
+      "app/src/workspace-tabs/tab-groups-store.ts",
+      "workspace-tab-groups",
+    ],
+    [
+      "08",
+      "app/src/components/sidebar/sidebar-workspace-menu.tsx",
+      "sidebar-workspace-menu-copy-agent-id-",
+    ],
+    [
+      "08",
+      "app/src/components/sidebar/use-sidebar-workspace-agent.ts",
+      "resolveSidebarWorkspaceAgent",
+    ],
+    [
+      "08",
+      "app/src/screens/workspace/workspace-tab-menu.ts",
+      'key: "copy-agent-id"',
+    ],
+    [
       "08",
       "app/src/components/sidebar/workspaces-section-header.tsx",
       "sidebar-collapse-all-hosts",
@@ -310,6 +330,20 @@ test("신뢰할 수 없는 미리보기 경로는 원격으로 보내지 않는�
   assert.equal(called, false);
 });
 
+test("탭 그룹과 사이드바 ID 복사가 빠진 렌더러를 전환 전에 차단한다", (t) => {
+  const { entry, options } = mockBuild(t);
+  const current = readFileSync(entry, "utf8");
+  for (const marker of [
+    "workspace-tab-groups",
+    "tab-group-menu-",
+    "sidebar-workspace-menu-copy-agent-id-",
+    "resolveSidebarWorkspaceAgent",
+  ]) {
+    writeFileSync(entry, current.replaceAll(marker, "removed"));
+    assert.throws(() => inspectBuild(options), new RegExp(marker));
+  }
+});
+
 test("진입점과 연결된 런타임·스타일·중첩 지연 로딩 파일만 검증한다", (t) => {
   const { entry, options } = mockBuild(t);
   const chunk = (name: string) =>
@@ -372,6 +406,10 @@ function mockBuild(t: TestContext) {
       "sidebar-workspace-group-menu-",
       "sidebar-workspace-group-unassign",
       "sidebar-project-workspace-groups",
+      "workspace-tab-groups",
+      "tab-group-menu-",
+      "sidebar-workspace-menu-copy-agent-id-",
+      "resolveSidebarWorkspaceAgent",
       "useProjectWorkspaceDrop",
       "Ctrl+Shift+F",
       "Ctrl+Alt+Shift+F",
