@@ -140,6 +140,21 @@ test("저장소만 남고 화면이나 패키징 연결이 사라진 후보를 �
       "sidebar-workspace-menu-copy-agent-id-",
     ],
     [
+      "07",
+      "app/src/components/sidebar/use-sidebar-workspace-reveal.ts",
+      "projectGroup?.collapsed",
+    ],
+    [
+      "08",
+      "app/src/screens/workspace/workspace-tab-trailing-accessory.tsx",
+      "workspace-mobile-tab-close-",
+    ],
+    [
+      "08",
+      "app/src/components/sidebar/sidebar-workspace-menu.tsx",
+      'surface === "dropdown" && onArchive',
+    ],
+    [
       "08",
       "app/src/components/sidebar/use-sidebar-workspace-agent.ts",
       "resolveSidebarWorkspaceAgent",
@@ -337,10 +352,27 @@ test("탭 그룹과 사이드바 ID 복사가 빠진 렌더러를 전환 전에 
     "workspace-tab-groups",
     "tab-group-menu-",
     "sidebar-workspace-menu-copy-agent-id-",
+    "sidebar-workspace-menu-archive-",
+    "workspace-mobile-tab-close-",
     "resolveSidebarWorkspaceAgent",
   ]) {
     writeFileSync(entry, current.replaceAll(marker, "removed"));
     assert.throws(() => inspectBuild(options), new RegExp(marker));
+  }
+});
+
+test("행의 즉시 보관과 모바일 탭 정리 항목이 렌더러에 돌아오면 차단한다", (t) => {
+  const { entry, options } = mockBuild(t);
+  const current = readFileSync(entry, "utf8");
+  for (const obsolete of [
+    "sidebar-workspace-archive-button-",
+    "-copy-resume-command",
+    "-close-above",
+    "-close-below",
+    "-close-others",
+  ]) {
+    writeFileSync(entry, current + " " + obsolete);
+    assert.throws(() => inspectBuild(options), /삭제한 메뉴/);
   }
 });
 
@@ -409,6 +441,8 @@ function mockBuild(t: TestContext) {
       "workspace-tab-groups",
       "tab-group-menu-",
       "sidebar-workspace-menu-copy-agent-id-",
+      "sidebar-workspace-menu-archive-",
+      "workspace-mobile-tab-close-",
       "resolveSidebarWorkspaceAgent",
       "useProjectWorkspaceDrop",
       "Ctrl+Shift+F",

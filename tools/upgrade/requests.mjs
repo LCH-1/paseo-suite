@@ -94,7 +94,7 @@ export const requests = [
   ),
   rule(
     "07",
-    "사이드바 폭·호스트별 프로젝트·하위 그룹·수동 이동과 전체 및 호스트별 접기를 유지한다. 새 창은 수동 정렬로 시작하고 직접 바꾼 값은 보존한다. 필터는 더보기에 둔다. 사이드바 하위 그룹과 상단 탭 그룹의 이름·소속·순서·접힘을 따로 저장한다.",
+    "사이드바 폭·호스트별 프로젝트·하위 그룹·수동 이동과 전체 및 호스트별 접기를 유지한다. 새 창은 수동 정렬로 시작하고 직접 바꾼 값은 보존한다. 필터는 더보기에 둔다. 사이드바 하위 그룹과 상단 탭 그룹의 이름·색상·소속·순서·접힘·삭제를 독립적으로 관리한다. 탭을 바꾸면 해당 행을 찾고 그 행이 숨겨진 경우에만 해당 사이드바 그룹을 펼친다.",
     "PC와 모바일에서 그룹 편집·접기·Shift 다중 이동·드래그·창 간 공유 및 탭 전환 시 대상 행까지 자동 펼침과 스크롤을 확인한다. 양쪽에 같은 이름의 그룹을 만들고 한쪽의 편집·이동·해제 후 다른 쪽 상태와 재시작 후 저장값을 대조한다.",
     app(
       "components/sidebar-workspace-list.tsx",
@@ -119,7 +119,11 @@ export const requests = [
     app("workspace-tabs/tab-group-controls.tsx", "TabGroupItems"),
     app("components/sidebar/use-project-workspace-drop.ts"),
     app("components/sidebar/sidebar-workspace-selection.ts"),
-    app("components/sidebar/use-sidebar-workspace-reveal.ts"),
+    app(
+      "components/sidebar/use-sidebar-workspace-reveal.ts",
+      "projectGroup?.collapsed",
+      "item.workspaceKeys.includes(workspaceKey)",
+    ),
     app("components/sidebar-resize-handle.tsx"),
     app("components/sidebar/phone/internal/more-sheet.tsx"),
     app("components/sidebar/sidebar-footer-overflow-menu.tsx"),
@@ -131,8 +135,8 @@ export const requests = [
   ),
   rule(
     "08",
-    "전용 창의 중복 Workspaces만 숨기고 전체 접기는 남긴다. 일반 창 제목·기록·세션 일괄 설정·상태 밑줄과 숫자·사용량은 유지한다. 한국어 메뉴를 간소화한다. 상단 탭 메뉴에서 재개 명령 복사와 왼쪽·오른쪽·다른 탭 닫기 및 닫기를 뺀다. 사이드바 우클릭과 ⋮에서도 해당 대화의 에이전트 ID 전체를 복사한다.",
-    "우클릭과 ⋮에서 경로 복사·읽지 않음·고정·레이블·선택을 숨기고 읽음·고정 해제는 유지한다. 비활성 행의 ID 7자리 미리보기와 전체 복사, 대화 없는 행의 숨김, 상단의 그룹·ID·이름 변경·다시 로드 및 ×·Ctrl+W를 확인한다. 이미지 복사·저장, 선택문 복사, 링크 열기·주소 복사와 편집 가능 동작만 확인한다.",
+    "전용 창의 중복 Workspaces만 숨기고 전체 접기는 남긴다. 일반 창 제목·기록·세션 일괄 설정·상태 밑줄과 숫자·사용량은 유지한다. 한국어 메뉴를 간소화한다. PC 상단·모바일 세로 탭 메뉴에서 재개 명령 복사와 양쪽·다른 탭 닫기 및 닫기를 뺀다. 탭 ×와 기존 단축키를 유지한다. 사이드바 행의 직접 보관 버튼을 없애고 마우스·터치 보관은 ⋮ 메뉴에서만 제공한다. 사이드바 우클릭과 ⋮에서도 해당 대화의 에이전트 ID 전체를 복사한다.",
+    "우클릭과 ⋮에서 경로 복사·읽지 않음·고정·레이블·선택을 숨기고 읽음·고정 해제는 유지한다. 비활성 행의 ID 7자리 미리보기와 전체 복사, 대화 없는 행의 숨김, PC·모바일의 ID·이름 변경·다시 로드 및 ×, PC의 그룹과 Ctrl+W를 확인한다. 전체·작업 중·미확인 행에서 마우스 오버와 우클릭 시 보관이 없고 ⋮에서만 보관·실행 취소가 가능한지 확인한다. 이미지 복사·저장, 선택문 복사, 링크 열기·주소 복사와 편집 가능 동작만 확인한다.",
     app(
       "components/sidebar/workspaces-section-header.tsx",
       "getProjectWindowScope()",
@@ -142,9 +146,15 @@ export const requests = [
     app(
       "components/sidebar/sidebar-workspace-menu.tsx",
       "sidebar-workspace-menu-copy-agent-id-",
+      "sidebar-workspace-menu-archive-",
+      'surface === "dropdown" && onArchive',
       "useSidebarWorkspaceAgentField",
     ),
     app("components/sidebar/sidebar-status-list.tsx", "SidebarWorkspaceMenu"),
+    app(
+      "components/sidebar/sidebar-workspace-row-content.tsx",
+      "workspace-archive-pending-indicator",
+    ),
     app(
       "components/sidebar/use-sidebar-workspace-agent.ts",
       "resolveSidebarWorkspaceAgent",
@@ -156,9 +166,16 @@ export const requests = [
       "screens/workspace/workspace-tab-menu.ts",
       'key: "copy-agent-id"',
       'key: "reload-agent"',
-      'surface === "mobile"',
     ),
-    app("screens/workspace/compact-workspace-header/tab-switcher.tsx"),
+    app(
+      "screens/workspace/compact-workspace-header/tab-switcher.tsx",
+      "onCloseTab={onCloseTab}",
+    ),
+    app(
+      "screens/workspace/workspace-tab-trailing-accessory.tsx",
+      "workspace-mobile-tab-close-",
+      "onCloseTab(tabId)",
+    ),
     app("screens/workspace/workspace-desktop-tabs-row.tsx", "<TabGroupItems"),
     app("components/ui/context-menu.tsx"),
     app("components/sidebar/activity/panel.tsx"),

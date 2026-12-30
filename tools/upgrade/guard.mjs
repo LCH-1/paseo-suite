@@ -244,6 +244,8 @@ const expectedMarkers = [
   "workspace-tab-groups",
   "tab-group-menu-",
   "sidebar-workspace-menu-copy-agent-id-",
+  "sidebar-workspace-menu-archive-",
+  "workspace-mobile-tab-close-",
   "resolveSidebarWorkspaceAgent",
   "useProjectWorkspaceDrop",
   "Ctrl+Shift+F",
@@ -280,6 +282,16 @@ export function inspectBuild({ platform, dist, resources }) {
   if (scripts.length !== 1) throw Error("렌더러 진입점을 확인할 수 없습니다.");
   const script = scripts[0],
     bundle = readFileSync(path.join(dist, script));
+  // These test IDs belong to removed controls, not command IDs used by shortcuts.
+  const obsolete = [
+    "sidebar-workspace-archive-button-",
+    "-copy-resume-command",
+    "-close-above",
+    "-close-below",
+    "-close-others",
+  ].filter((marker) => bundle.includes(marker));
+  if (obsolete.length)
+    throw Error("삭제한 메뉴가 다시 표시됩니다 · " + obsolete.join(", "));
   const missing = expectedMarkers.filter((m) => !bundle.includes(m));
   if (missing.length)
     throw Error("렌더러에서 기능 누락 · " + missing.join(", "));
