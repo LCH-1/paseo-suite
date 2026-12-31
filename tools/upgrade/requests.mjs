@@ -244,6 +244,12 @@ export const requests = [
       "rewind-menu-conversation",
     ),
     app(
+      "components/rewind/use-rewind-agent-mutation.ts",
+      "needsRewindUpgrade",
+      "preparedClaudeRewind",
+    ),
+    core("packages/protocol/src/messages.ts", "preparedClaudeRewind"),
+    app(
       "components/rewind/rewind-menu.tsx",
       "rewind.scope.both",
       "rewind.scope.conversation",
@@ -270,6 +276,7 @@ export const requests = [
       "providers/claude/rewind-checkpoints.ts",
       "file-history",
       "trackedFileBackups",
+      "verifyFileCheckpoint",
     ),
     server(
       "providers/claude/transcript-records.ts",
@@ -373,6 +380,10 @@ export const requests = [
     "휴대폰 크기에서 기록·검색·접기·재접속을 확인하고 공개 경로가 열리지 않았는지 대조한다.",
     app("runtime/managed-relay-hosts.ts"),
     app("runtime/host-runtime.ts", "EXPO_PUBLIC_SAME_ORIGIN_RELAY"),
+    core(
+      "packages/server/src/server/websocket-server.ts",
+      "preparedClaudeRewind: true",
+    ),
     suite("tools/pwa/nginx.conf.in"),
     suite("tools/pwa/serve-tailnet.sh"),
     suite("tools/pwa/custom-domain.conf.in"),

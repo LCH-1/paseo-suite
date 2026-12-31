@@ -203,6 +203,22 @@ test("저장소만 남고 화면이나 패키징 연결이 사라진 후보를 �
     [
       "15",
       "server/src/server/agent/providers/claude/rewind-checkpoints.ts",
+      "verifyFileCheckpoint",
+    ],
+    [
+      "15",
+      "app/src/components/rewind/use-rewind-agent-mutation.ts",
+      "preparedClaudeRewind",
+    ],
+    ["15", "protocol/src/messages.ts", "preparedClaudeRewind"],
+    [
+      "22",
+      "server/src/server/websocket-server.ts",
+      "preparedClaudeRewind: true",
+    ],
+    [
+      "15",
+      "server/src/server/agent/providers/claude/rewind-checkpoints.ts",
       "trackedFileBackups",
     ],
     ["16", "app/src/components/markdown/source.ts", ":codex-file-citation{"],
