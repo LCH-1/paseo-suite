@@ -170,6 +170,21 @@ test("저장소만 남고 화면이나 패키징 연결이 사라진 후보를 �
       "sidebar-collapse-all-hosts",
     ],
     [
+      "16",
+      "app/src/components/markdown/styles.ts",
+      "theme.colors.palette.blue[",
+    ],
+    [
+      "16",
+      "app/src/components/markdown/styles.ts",
+      "link: { color: linkColor, underline: true }",
+    ],
+    [
+      "16",
+      "app/src/components/markdown/renderers.web.tsx",
+      "textUnderlineOffset",
+    ],
+    [
       "18",
       "app/src/provider-selection/model-catalog.ts",
       "astra|sol|terra|luna",
@@ -345,7 +360,7 @@ test("신뢰할 수 없는 미리보기 경로는 원격으로 보내지 않는�
   assert.equal(called, false);
 });
 
-test("탭 그룹과 사이드바 ID 복사가 빠진 렌더러를 전환 전에 차단한다", (t) => {
+test("탭 그룹, 사이드바 ID 복사 또는 링크 표시가 빠진 렌더러를 전환 전에 차단한다", (t) => {
   const { entry, options } = mockBuild(t);
   const current = readFileSync(entry, "utf8");
   for (const marker of [
@@ -355,6 +370,7 @@ test("탭 그룹과 사이드바 ID 복사가 빠진 렌더러를 전환 전에 
     "sidebar-workspace-menu-archive-",
     "workspace-mobile-tab-close-",
     "resolveSidebarWorkspaceAgent",
+    "textUnderlineOffset",
   ]) {
     writeFileSync(entry, current.replaceAll(marker, "removed"));
     assert.throws(() => inspectBuild(options), new RegExp(marker));
@@ -450,6 +466,7 @@ function mockBuild(t: TestContext) {
       "sidebar-usage-meter",
       "astra|sol|terra|luna",
       "WIDE_CONVERSATION_MAX_WIDTH",
+      "textUnderlineOffset",
     ].join(" "),
   );
   const native = path.join(dir, "windows_virtual_desktop.node");

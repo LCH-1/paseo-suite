@@ -253,6 +253,7 @@ const expectedMarkers = [
   "sidebar-usage-meter",
   "astra|sol|terra|luna",
   "WIDE_CONVERSATION_MAX_WIDTH",
+  "textUnderlineOffset",
 ];
 
 function nativeDesktopModule(resources) {
