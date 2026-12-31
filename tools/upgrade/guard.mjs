@@ -309,6 +309,9 @@ const expectedMarkers = [
   "WIDE_CONVERSATION_MAX_WIDTH",
   "textUnderlineOffset",
   ":codex-file-citation{",
+  "rewind-menu-conversation",
+  "rewind.scope.both",
+  "rewind.scope.conversation",
 ];
 
 function nativeDesktopModule(resources) {
@@ -345,6 +348,8 @@ export function inspectBuild({ platform, dist, resources }) {
     "-close-above",
     "-close-below",
     "-close-others",
+    "rewind-menu-files",
+    "rewind-menu-both",
   ].filter((marker) => bundle.includes(marker));
   if (obsolete.length)
     throw Error("삭제한 메뉴가 다시 표시됩니다 · " + obsolete.join(", "));

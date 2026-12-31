@@ -184,6 +184,27 @@ test("저장소만 남고 화면이나 패키징 연결이 사라진 후보를 �
       "app/src/components/markdown/renderers.web.tsx",
       "textUnderlineOffset",
     ],
+    [
+      "15",
+      "app/src/components/rewind/use-rewind-capabilities.ts",
+      'capabilities.supportsRewindBoth ? "both" : "conversation"',
+    ],
+    [
+      "15",
+      "app/src/components/rewind/command-center-registration.tsx",
+      "useRewindMenuItems",
+    ],
+    [
+      "15",
+      "server/src/server/agent/providers/claude/agent.ts",
+      "prepareClaudeFileRewind",
+    ],
+    ["15", "server/src/server/agent/providers/claude/rewind.ts", "forkLines"],
+    [
+      "15",
+      "server/src/server/agent/providers/claude/rewind-checkpoints.ts",
+      "trackedFileBackups",
+    ],
     ["16", "app/src/components/markdown/source.ts", ":codex-file-citation{"],
     ["16", "app/src/components/markdown/source.ts", "formatCodexFileCitation"],
     [
@@ -401,6 +422,9 @@ test("탭 그룹, 사이드바 ID 복사 또는 링크 표시가 빠진 렌더�
     "resolveSidebarWorkspaceAgent",
     "textUnderlineOffset",
     ":codex-file-citation{",
+    "rewind-menu-conversation",
+    "rewind.scope.both",
+    "rewind.scope.conversation",
   ]) {
     writeFileSync(entry, current.replaceAll(marker, "removed"));
     assert.throws(() => inspectBuild(options), new RegExp(marker));
@@ -416,6 +440,8 @@ test("행의 즉시 보관과 모바일 탭 정리 항목이 렌더러에 돌아
     "-close-above",
     "-close-below",
     "-close-others",
+    "rewind-menu-files",
+    "rewind-menu-both",
   ]) {
     writeFileSync(entry, current + " " + obsolete);
     assert.throws(() => inspectBuild(options), /삭제한 메뉴/);
@@ -498,6 +524,9 @@ function mockBuild(t: TestContext) {
       "WIDE_CONVERSATION_MAX_WIDTH",
       "textUnderlineOffset",
       ":codex-file-citation{",
+      "rewind-menu-conversation",
+      "rewind.scope.both",
+      "rewind.scope.conversation",
     ].join(" "),
   );
   const native = path.join(dir, "windows_virtual_desktop.node");

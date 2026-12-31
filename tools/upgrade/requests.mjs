@@ -236,8 +236,46 @@ export const requests = [
   ),
   rule(
     "15",
-    "긴 대화·기록·가져오기·계정 전환·재개·전송 순서·대기열을 보존한다. 기존 대화가 새 에이전트나 빈 화면으로 바뀌지 않는다.",
-    "기존·장기 미접속 대화와 모바일 기록을 열고 네트워크 전환과 대기 전송을 대조한다.",
+    "긴 대화·기록·가져오기·계정 전환·재개·전송 순서·대기열을 보존한다. 기존 대화가 새 에이전트나 빈 화면으로 바뀌지 않는다. 대화 되감기는 한 항목으로 표시하고 지원하는 세션의 대화와 추적 파일을 함께 복원한다.",
+    "기존·장기 미접속 대화와 모바일 기록을 열고 네트워크 전환과 대기 전송을 대조한다. 메시지와 명령 검색에서 복원 범위를 확인한다. 긴 Claude 대화에서 연속 되감기, 파일 복원 거부, 분기 실패를 검증한다.",
+    app(
+      "components/rewind/use-rewind-capabilities.ts",
+      'capabilities.supportsRewindBoth ? "both" : "conversation"',
+      "rewind-menu-conversation",
+    ),
+    app(
+      "components/rewind/rewind-menu.tsx",
+      "rewind.scope.both",
+      "rewind.scope.conversation",
+    ),
+    app(
+      "components/rewind/command-center-registration.tsx",
+      "useRewindMenuItems",
+      "rewind.scope.both",
+    ),
+    server(
+      "providers/claude/agent.ts",
+      "prepareClaudeFileRewind",
+      "beforeSwitch:",
+      "paseoOriginalMessageId",
+    ),
+    server(
+      "providers/claude/rewind.ts",
+      "loadForkIndex",
+      "forkLines",
+      "copyForkCheckpoints",
+      "dryRun: true",
+    ),
+    server(
+      "providers/claude/rewind-checkpoints.ts",
+      "file-history",
+      "trackedFileBackups",
+    ),
+    server(
+      "providers/claude/transcript-records.ts",
+      "locatedRecords",
+      "readRecordWindow",
+    ),
     app("agent-stream/history-window.ts"),
     app("runtime/host-runtime.ts"),
     app("components/import-session-sheet-view-model.ts"),
