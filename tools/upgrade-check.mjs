@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   approve,
-  capture,
+  captureManaged,
   checkTabModules,
   compare,
   initialize,
@@ -16,9 +16,19 @@ import {
   requireMatch,
   verifyInstalled,
 } from "./upgrade/guard.mjs";
+import { collectScope } from "./upgrade/inventory.mjs";
+import { archiveAudit } from "./upgrade/audit.mjs";
+import {
+  materializePort,
+  openConflicts,
+  preparePort,
+} from "./upgrade/port.mjs";
 
 const flags = [
   "core",
+  "base",
+  "target",
+  "output",
   "report",
   "review",
   "platform",
@@ -56,12 +66,63 @@ async function installerHash(file) {
 async function main() {
   if (
     positionals.length > 1 ||
-    !["check", "init", "approve", "stage", "verify"].includes(action)
+    ![
+      "check",
+      "init",
+      "approve",
+      "prepare",
+      "checkout",
+      "conflicts",
+      "stage",
+      "verify",
+    ].includes(action)
   )
-    throw Error("upgrade:check [check|init|approve|stage|verify] --core CORE");
+    throw Error(
+      "upgrade:check [check|init|approve|prepare|checkout|conflicts|stage|verify] --core CORE",
+    );
+  if (action === "prepare") {
+    const plan = preparePort(roots, managedProfile(dir), values);
+    archiveAudit(roots.suite, values.output, plan.suite);
+    console.log(
+      "수정 파일",
+      plan.custom.length,
+      "동시 변경",
+      plan.both.length,
+      "충돌",
+      plan.conflicts.length,
+    );
+    for (const file of plan.conflicts) console.log("충돌", file);
+    for (const item of plan.review) console.log("검토", item.id, item.expected);
+    console.log("결과", path.resolve(values.output, "port.json"));
+    if (plan.conflicts.length) process.exitCode = 1;
+    else
+      console.log(
+        "이식 패치 복원 검증 완료. 새 체크아웃에서 동작 검증과 요청별 선택이 필요합니다.",
+      );
+    return;
+  }
+  if (action === "conflicts") {
+    const files = openConflicts(roots, values.report, values.output);
+    console.log(
+      "격리된 작업 폴더에 충돌을 복원했습니다. 검토할 파일",
+      files.length,
+    );
+    return;
+  }
+  if (action === "checkout") {
+    const tree = materializePort(roots, values.report, values.output);
+    console.log("분리된 후보의 Git 트리 일치", tree);
+    return;
+  }
+  const captureCurrent = (previous) =>
+    captureManaged(
+      roots,
+      previous,
+      values.base ? collectScope(roots, values.base).scope : undefined,
+    );
   if (action === "check") {
     const previous = managedProfile(dir);
-    const report = compare(previous, capture(roots));
+    const report = compare(previous, captureCurrent(previous));
     if (values.report)
       output(values.report, {
         ...report,
@@ -77,6 +138,8 @@ async function main() {
       if (row.previous && row.previous !== row.expected)
         console.log("  기존 요구", row.previous);
       if (row.verify) console.log("  확인", row.verify);
+      for (const file of row.removedChecks)
+        console.log("  검사 축소", file.name, file.removed.join(", "));
       for (const missing of row.missing)
         console.log("  누락", missing.name, missing.absent.join(", "));
       if (previous)
@@ -96,7 +159,7 @@ async function main() {
   }
   if (!dir) throw Error("관리 PC의 기준 경로를 지정해 주세요.");
   if (action === "init") {
-    const current = capture(roots);
+    const current = captureCurrent(null);
     initialize(dir, current);
     console.log("최초 보존 기준 등록", current.items.length, current.digest);
     return;
@@ -105,7 +168,7 @@ async function main() {
     if (!values.review) throw Error("--review 선택 파일을 지정해 주세요.");
     approve(
       dir,
-      capture(roots),
+      captureCurrent(managedProfile(dir)),
       JSON.parse(readFileSync(values.review, "utf8")),
     );
     console.log("검토 항목과 이전 기준을 보관했습니다.");

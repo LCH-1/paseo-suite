@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -57,21 +58,37 @@ export function capture(roots, rules = requests) {
     )
       throw Error("잘못되거나 중복된 요청 번호 " + id);
     seen.add(id);
-    const sources = files.map(({ root, path: relative, markers }) => {
+    const paths = new Set();
+    const sources = files.map(({ root, path: relative, markers, retired }) => {
       const name = root + "/" + relative;
+      if (
+        !["core", "suite"].includes(root) ||
+        relative
+          .split("/")
+          .some((p) => !p || p === "." || p === ".." || /[\\:\0]/.test(p)) ||
+        paths.has(name)
+      )
+        throw Error("잘못되거나 중복된 검사 경로 " + name);
+      paths.add(name);
       if (!cache.has(name)) {
         let data;
         try {
-          data = readFileSync(
-            path.resolve(roots[root], relative),
-            "utf8",
-          ).replaceAll("\r\n", "\n");
+          const bytes = readFileSync(path.join(roots[root], relative));
+          data =
+            bytes.includes(0) || !isUtf8(bytes)
+              ? bytes
+              : bytes.toString("utf8").replaceAll("\r\n", "\n");
         } catch (error) {
           if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
         }
-        cache.set(name, { data, sha256: data ? hash(data) : null });
+        cache.set(name, { data, sha256: data?.length ? hash(data) : null });
       }
       const { data, sha256 } = cache.get(name);
+      if (retired) {
+        if (data !== undefined)
+          missing.push({ id, name, absent: ["삭제한 파일이 다시 존재합니다"] });
+        return { name, sha256, markers, retired: true };
+      }
       const absent = markers.filter((token) => !data?.includes(token));
       if (!sha256 || absent.length) missing.push({ id, name, absent });
       return { name, sha256, markers };
@@ -80,6 +97,23 @@ export function capture(roots, rules = requests) {
   });
   if (!items.length) throw Error("요청 목록이 비어 있습니다.");
   return { version: 1, items, digest: digest(items), missing };
+}
+
+// Keep the last reviewed inventory even when a replacement checkout drops a
+// file. Only a new, explicitly reviewed upstream base can change that scope.
+export function captureManaged(roots, previous, scope = previous?.scope ?? []) {
+  if (!scope.length) return capture(roots);
+  const rules = new Map(
+    requests.map((r) => [r.id, { ...r, files: [...r.files] }]),
+  );
+  for (const { id, root, path, retired } of scope) {
+    const rule = rules.get(id);
+    if (!rule) throw Error("보호 범위의 요청 번호가 없습니다 " + id);
+    if (!rule.files.some((f) => f.root === root && f.path === path)) {
+      rule.files.push({ root, path, markers: [], retired });
+    }
+  }
+  return { ...capture(roots, [...rules.values()]), scope };
 }
 
 export function compare(previous, candidate) {
@@ -92,6 +126,19 @@ export function compare(previous, candidate) {
     const missing = candidate.missing.filter((m) => m.id === id);
     const prev = new Map(old?.sources.map((f) => [f.name, f]));
     const current = new Map(next?.sources.map((f) => [f.name, f]));
+    const removedChecks = [];
+    for (const [name, source] of prev) {
+      const replacement = current.get(name);
+      const removed = source.markers.filter(
+        (m) => !replacement?.markers.includes(m),
+      );
+      if (
+        !replacement ||
+        removed.length ||
+        Boolean(source.retired) !== Boolean(replacement.retired)
+      )
+        removedChecks.push({ name, removed });
+    }
     const changedFiles = [
       ...new Set([...prev.keys(), ...current.keys()]),
     ].filter(
@@ -102,10 +149,12 @@ export function compare(previous, candidate) {
     if (!next) state = "요청 삭제";
     else if (missing.length) state = "구현 누락";
     else if (!old) state = previous ? "새 요청" : "기준 없음";
+    else if (removedChecks.length) state = "검사 축소";
     else if (
       changedFiles.length ||
       old.expected !== next.expected ||
-      old.verify !== next.verify
+      old.verify !== next.verify ||
+      old.sources.some((s, index) => s.name !== next.sources[index]?.name)
     )
       state = "검토 필요";
     changes.push({
@@ -115,10 +164,13 @@ export function compare(previous, candidate) {
       expected: next?.expected,
       verify: next?.verify,
       changedFiles,
+      removedChecks,
       missing,
     });
   }
   const blocked = changes.filter((row) => row.state !== "일치");
+  if (!blocked.length && previous?.digest !== candidate.digest)
+    throw Error("검사 순서가 달라졌습니다. 기존 요청 순서를 유지해 주세요.");
   return {
     from: previous?.digest ?? null,
     to: candidate.digest,
@@ -174,6 +226,8 @@ export function approve(dir, candidate, review) {
       !decision.evidence.trim()
     )
       throw Error("선택과 검증 근거가 필요합니다 " + item.id);
+    if (decision.choice === "유지" && item.removedChecks.length)
+      throw Error("기존 파일 또는 문구 검사를 복구해야 합니다 " + item.id);
     if (
       decision.choice === "유지" &&
       item.previous &&
@@ -193,7 +247,7 @@ export function approve(dir, candidate, review) {
 export function requireMatch(roots, dir = profileDirectory()) {
   const previous = managedProfile(dir);
   if (!previous) return null;
-  const candidate = capture(roots);
+  const candidate = captureManaged(roots, previous);
   const report = compare(previous, candidate);
   if (!report.ok) {
     const blocked = report.changes
@@ -214,7 +268,8 @@ const scriptPath = /^\/_expo\/static\/js\/web\/index-[a-f0-9]{32}\.js$/;
 const chunkPath =
   /^\/_expo\/static\/(?:js\/web\/[\w.-]+-[a-f0-9]{32}\.js|css\/[\w.-]+-[a-f0-9]{32}\.css)$/;
 function linkedChunks(dist, index, script, bundle) {
-  const files = new Map([[script, hash(bundle)]]);
+  // The entry is hashed by inspectBuild and excluded from the chunk manifest.
+  const files = new Map();
   const pending = [index, bundle];
   while (pending.length) {
     const source = pending.pop().toString("utf8");
@@ -223,14 +278,13 @@ function linkedChunks(dist, index, script, bundle) {
     )) {
       if (!chunkPath.test(name))
         throw Error("지원하지 않는 추가 파일 경로 · " + name);
-      if (files.has(name)) continue;
+      if (name === script || files.has(name)) continue;
       const data = readFileSync(path.join(dist, name));
       if (!data.length) throw Error("내용이 없는 추가 파일 · " + name);
       files.set(name, hash(data));
       if (name.endsWith(".js")) pending.push(data);
     }
   }
-  files.delete(script);
   return Object.fromEntries(
     [...files.keys()].sort().map((name) => [name, files.get(name)]),
   );

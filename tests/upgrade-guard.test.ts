@@ -227,6 +227,33 @@ test("탭 원본과 앱이 읽는 생성본에서 이름과 툴팁 연결을 모
   assert.equal(requireMatch(roots, dir), original.digest);
 });
 
+test("기존 문구나 파일 검사를 지운 후보를 유지로 승인하지 않는다", (t) => {
+  const { dir, roots } = fixture(t);
+  const before = capture(roots);
+  initialize(dir, before);
+  const item = requests.find((row) => row.id === "01")!;
+  for (const files of [
+    item.files.slice(1),
+    item.files.map((file) => ({ ...file, markers: [] })),
+  ]) {
+    const next = capture(
+      roots,
+      requests.map((row) => (row === item ? { ...row, files } : row)),
+    );
+    const report = compare(before, next);
+    assert.deepEqual(report.blockedIds, ["01"]);
+    assert.throws(
+      () =>
+        approve(dir, next, {
+          ...report,
+          decisions: [{ id: "01", choice: "유지", evidence: "문구는 동일" }],
+        }),
+      /검사/,
+    );
+    assert.equal(managedProfile(dir)?.digest, before.digest);
+  }
+});
+
 test("수정된 파일만 검토하고 보류·근거 누락·후보 교체와 오래된 결정을 거부한다", (t) => {
   const { dir, roots } = fixture(t);
   const previous = capture(roots);

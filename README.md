@@ -140,10 +140,34 @@ npm run smoke
 
 관리 PC에서는 실제 운영 계열의 Core와 Suite를 함께 지정합니다. 예를 들어 PowerShell에서 `$env:PASEO_CORE_ROOT`에 Core 작업 폴더를 설정합니다. Suite 0.21.6 렌더러를 빌드할 때는 `PASEO_SUITE_STABLE_IDS=1`을 사용합니다. 데스크톱에서는 `PASEO_WEB_PLATFORM=electron`을 사용하고 PWA에서는 이 변수를 비운 뒤 `EXPO_PUBLIC_SAME_ORIGIN_RELAY=1`을 지정합니다.
 
-1. 격리 시험으로 확인한 기준 버전에서 한 번만 `npm.cmd run upgrade:check -- init`을 실행합니다. 관리 기준은 `%LOCALAPPDATA%\PaseoSuite\upgrade-guard`에 저장합니다. 새 버전에 맞추려고 기존 기준을 지우지 않습니다. 별도 검증용 폴더는 Node 도구에서 `PASEO_SUITE_GUARD_DIR`로 지정할 수 있습니다.
+1. 격리 시험으로 확인한 기준 버전에서 한 번만 `npm.cmd run upgrade:check -- init --base $base`를 실행합니다. 관리 기준은 `%LOCALAPPDATA%\PaseoSuite\upgrade-guard`에 저장합니다. 새 버전에 맞추려고 기존 기준을 지우지 않습니다. 별도 검증용 폴더는 Node 도구에서 `PASEO_SUITE_GUARD_DIR`로 지정할 수 있습니다.
 2. 업데이트 전 `npm.cmd run upgrade:check -- check --report review.json`으로 후보를 비교합니다. 변경된 파일과 누락된 연결을 확인하고 사용자가 볼 차이를 항목별로 설명합니다. 각 항목의 `choice`는 기본값인 `보류`에서 `유지`나 `교체`로 바꾸고, `evidence`에 검증 근거를 남깁니다. 기존 동작을 유지할 때는 후보를 먼저 보완합니다. 요청을 교체할 때는 사용자의 선택을 반영해 목록을 고친 뒤 비교표를 다시 생성합니다.
 3. 검증한 변경만 `npm.cmd run upgrade:check -- approve --review review.json`으로 확정합니다. 기준과 후보가 달라지거나 삭제·누락·보류가 있으면 전환을 막습니다. 이전 기준과 선택은 관리 폴더에 보관합니다. 소스 일치는 실사용 검증을 대신할 수 없습니다.
 4. 관리 환경의 Windows 패키징과 NAS PWA 운영 전환은 기준을 검사합니다. PWA는 같은 호스트에서 확인한 미리보기와 실제 제공 파일을 전환 전후로 대조합니다. Windows 설치 도우미는 검증한 설치 파일의 해시를 대조하며 명시적인 이전 버전 복구는 허용합니다.
+
+### 기존 수정을 다음 버전으로 옮기기
+
+실제 설치한 Core와 Suite의 깨끗한 체크아웃에서 시작합니다. `$env:PASEO_CORE_ROOT`는 현재 Core 폴더, `$base`는 포크에 대응하는 수정 전 원본 커밋, `$next`는 검토할 다음 원본 커밋입니다. 두 커밋을 로컬 Git에서 확인한 뒤 각 단계를 실행하고 종료 코드를 확인합니다. 예시는 0.21.6 원본을 기준으로 합니다. 결과 파일과 폴더에는 두 저장소 밖의 새 경로를 지정합니다.
+
+```powershell
+$base = 'eed4cb7b0d5343afc1d6ece1a7b78b4a1cf60510'
+npm.cmd run upgrade:check -- check --base $base --report ..\scope.json
+npm.cmd run upgrade:check -- prepare --base $base --target $next --output ..\port
+npm.cmd run upgrade:check -- checkout --report ..\port\port.json --output ..\candidate
+npm.cmd run upgrade:check -- check --core ..\candidate --report ..\candidate-review.json
+```
+
+기존 관리 기준에 전체 파일 검사를 처음 추가할 때는 첫 단계에서 검토가 필요합니다. `--base`는 원본 대비 수정한 Core 파일과 테스트, Suite의 추적된 플러그인 파일을 요청별로 묶습니다. 자동 분류는 검토할 위치를 제안합니다. 실제 동작을 검증하고 위의 선택 절차에 따라 `approve --base $base --review ..\scope.json`을 실행합니다. 평소 검사와 패키징, PWA 사전 시험도 저장된 범위를 사용합니다. 기존 파일이나 확인 문구를 제거한 경우 유지로 승인할 수 없습니다.
+
+`prepare`는 원래 수정 전체를 담은 `original.patch`, Suite 소스 `suite.zip`, 커밋·동시 변경 파일·요청별 검증 방법이 담긴 `port.json`을 만듭니다. 충돌이 있으면 기록하고 중단합니다. 성공 시 `candidate.patch`를 임시 인덱스에 다시 적용해 바이너리와 삭제를 포함한 전체 트리를 대조합니다. 새 원본에 이미 포함된 변경은 중복 적용하지 않습니다.
+
+`checkout`은 별도 작업 트리에 후보를 준비합니다. 기존 브랜치와 인덱스는 그대로입니다. 새 작업 트리의 HND 환경을 확인합니다. 빌드와 기능 검증 및 사용자 선택을 거쳐 검증된 변경만 커밋합니다. 다음 기준을 등록할 때는 새 Core 폴더와 새 원본을 지정해 `check --base $next`와 `approve --base $next`를 같은 소스에서 진행합니다. 소스 보관 파일은 로컬에 두고 공개 배포물에서는 제외합니다.
+
+충돌이 있으면 `checkout` 대신 `npm.cmd run upgrade:check -- conflicts --report ..\port\port.json --output ..\review`를 실행합니다. 자동 병합분은 새 폴더에 스테이징되고 충돌한 경로만 Git의 미해결 상태로 남습니다. 각 파일을 해결한 뒤 전체 후보를 다시 검증합니다.
+
+새 버전의 검사 코드를 실행하기 전에 보관한 `node ..\port\audit\compare.mjs --core ..\candidate --suite $newSuite --report ..\audit.json`으로 이전 기준과 대조합니다. `$newSuite`는 검토할 Suite 폴더입니다. 새 버전에서 검사 명령이나 배포 단계가 사라졌을 때도 확인할 수 있습니다.
+
+### 설치본 대조
 
 별도 패치 경로에서도 후보와 실행본을 대조합니다. 아래 경로 변수는 실제 후보·설치본과 창이 읽은 스크립트 경로를 가리켜야 합니다. `$loaded`에는 열린 창에서 확인한 `/_expo/static/js/web/index-….js` 경로를 전달합니다.
 

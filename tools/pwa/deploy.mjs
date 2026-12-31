@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  capture,
+  captureManaged,
   inspectBuild,
   managedProfile,
   profileDirectory,
@@ -109,7 +109,7 @@ if (phase === "preview") {
   // A changed candidate may be previewed before deciding whether to keep it.
   if (managed)
     preview = {
-      source: capture(roots).digest,
+      source: captureManaged(roots, managed).digest,
       build: inspectBuild({ platform: "pwa", dist }),
     };
   const local = await mkdtemp(path.join(tmpdir(), "paseo-pwa-"));
