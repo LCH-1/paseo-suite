@@ -236,8 +236,8 @@ export const requests = [
   ),
   rule(
     "15",
-    "긴 대화·기록·가져오기·계정 전환·재개·전송 순서·대기열을 보존한다. 기존 대화가 새 에이전트나 빈 화면으로 바뀌지 않는다. 대화 되감기는 한 항목으로 표시하고 지원하는 세션의 대화와 추적 파일을 함께 복원한다.",
-    "기존·장기 미접속 대화와 모바일 기록을 열고 네트워크 전환과 대기 전송을 대조한다. 메시지와 명령 검색에서 복원 범위를 확인한다. 긴 Claude 대화에서 연속 되감기, 파일 복원 거부, 분기 실패를 검증한다.",
+    "긴 대화·기록·가져오기·계정 전환·재개·전송 순서·대기열을 보존한다. 기존 대화가 새 에이전트나 빈 화면으로 바뀌지 않는다. 대화 되감기는 한 항목으로 표시하고 지원하는 세션의 대화와 추적 파일을 함께 복원한다. 계정 전환 시 같은 PC의 같은 대화·복원 지점에 필요한 백업이 한 곳에만 있으면 로그인과 배정을 유지하고 함께 복원한다. 기록 목록과 탭은 본문 없이 기존 미리보기·정렬·완료 시간을 유지한다.",
+    "기존·장기 미접속 대화와 모바일 기록을 열고 네트워크 전환과 대기 전송을 대조한다. 메시지와 명령 검색에서 복원 범위를 확인한다. 긴 Claude 대화에서 연속 되감기, 파일 복원 거부, 분기 실패를 검증한다. 계정이 바뀐 경우 임시 복원과 중복·누락·변경 차단을 확인한다. 긴 도구 실행이 있는 대화에서 요약만 조회하고 열 때 본문을 받는지 확인한다.",
     app(
       "components/rewind/use-rewind-capabilities.ts",
       'capabilities.supportsRewindBoth ? "both" : "conversation"',
@@ -248,7 +248,51 @@ export const requests = [
       "needsRewindUpgrade",
       "preparedClaudeRewind",
     ),
-    core("packages/protocol/src/messages.ts", "preparedClaudeRewind"),
+    core(
+      "packages/protocol/src/messages.ts",
+      "preparedClaudeRewind",
+      "agent.timeline.summary.request",
+      "agent.timeline.summary.response",
+      "agentTimelineSummary",
+    ),
+    core(
+      "packages/client/src/daemon-client-core.ts",
+      "fetchAgentTimelineSummary",
+      "agentTimelineSummary",
+    ),
+    core(
+      "packages/server/src/server/session.ts",
+      "handleAgentTimelineSummaryRequest",
+      "projectTimelineSummary",
+    ),
+    core(
+      "packages/server/src/server/authorization/operation-permissions.ts",
+      '"agent.timeline.summary.request": "workspace.read"',
+    ),
+    server("timeline-summary.ts", "projectTimelineSummary", "messagePreview"),
+    server(
+      "timeline/internal/sqlite-backend.ts",
+      "TimelineSummaryBuilder",
+      "messagePreview",
+    ),
+    server("timeline/internal/memory-backend.ts", "summarizeTimeline"),
+    server("timeline/internal/agent-timeline.ts", "summary(scope"),
+    server("timeline/internal/backend.ts", "summary(scope"),
+    app(
+      "screens/session-history/conversation-summary.ts",
+      "fetchAgentTimelineSummary",
+    ),
+    app(
+      "screens/workspace/agent-tab-completion.ts",
+      "fetchAgentTimelineSummary",
+    ),
+    server(
+      "providers/claude/rewind-profiles.ts",
+      "managedHomes",
+      "checkpointSources",
+      "COPYFILE_EXCL",
+      "withTemporaryBackups",
+    ),
     app(
       "components/rewind/rewind-menu.tsx",
       "rewind.scope.both",
@@ -262,6 +306,7 @@ export const requests = [
     server(
       "providers/claude/agent.ts",
       "prepareClaudeFileRewind",
+      "claudeRewindProfile",
       "beforeSwitch:",
       "paseoOriginalMessageId",
     ),
@@ -277,6 +322,7 @@ export const requests = [
       "file-history",
       "trackedFileBackups",
       "verifyFileCheckpoint",
+      "withTemporaryBackups",
     ),
     server(
       "providers/claude/transcript-records.ts",
@@ -287,7 +333,7 @@ export const requests = [
     app("runtime/host-runtime.ts"),
     app("components/import-session-sheet-view-model.ts"),
     server("providers/codex/rollout-history.ts"),
-    server("agent-manager.ts"),
+    server("agent-manager.ts", "getTimelineSummary"),
     suite("plugins/ui/modules/import/client/import-component.ts"),
   ),
   rule(
@@ -377,12 +423,13 @@ export const requests = [
   rule(
     "22",
     "맞춤 도메인 PWA는 Tailscale 내부에만 제공한다. 등록한 호스트는 자동으로 복구하고 백그라운드 복귀·재접속 시 기존 화면을 유지한다.",
-    "휴대폰 크기에서 기록·검색·접기·재접속을 확인하고 공개 경로가 열리지 않았는지 대조한다.",
+    "휴대폰 크기에서 기록·검색·접기·재접속, 요약 전용 조회와 본문 열기를 확인하고 공개 경로가 열리지 않았는지 대조한다.",
     app("runtime/managed-relay-hosts.ts"),
     app("runtime/host-runtime.ts", "EXPO_PUBLIC_SAME_ORIGIN_RELAY"),
     core(
       "packages/server/src/server/websocket-server.ts",
       "preparedClaudeRewind: true",
+      "agentTimelineSummary: true",
     ),
     suite("tools/pwa/nginx.conf.in"),
     suite("tools/pwa/serve-tailnet.sh"),

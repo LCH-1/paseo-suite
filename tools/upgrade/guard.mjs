@@ -312,6 +312,8 @@ const expectedMarkers = [
   "rewind-menu-conversation",
   "rewind.scope.both",
   "rewind.scope.conversation",
+  "agent.timeline.summary.request",
+  "fetchAgentTimelineSummary",
 ];
 
 function nativeDesktopModule(resources) {

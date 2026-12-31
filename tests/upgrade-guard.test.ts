@@ -210,6 +210,54 @@ test("저장소만 남고 화면이나 패키징 연결이 사라진 후보를 �
       "app/src/components/rewind/use-rewind-agent-mutation.ts",
       "preparedClaudeRewind",
     ],
+    [
+      "15",
+      "server/src/server/agent/providers/claude/agent.ts",
+      "claudeRewindProfile",
+    ],
+    [
+      "15",
+      "server/src/server/agent/providers/claude/rewind-profiles.ts",
+      "managedHomes",
+    ],
+    [
+      "15",
+      "server/src/server/agent/providers/claude/rewind-profiles.ts",
+      "COPYFILE_EXCL",
+    ],
+    [
+      "15",
+      "server/src/server/agent/providers/claude/rewind-checkpoints.ts",
+      "withTemporaryBackups",
+    ],
+    [
+      "15",
+      "server/src/server/agent/timeline-summary.ts",
+      "projectTimelineSummary",
+    ],
+    [
+      "15",
+      "server/src/server/agent/timeline/internal/sqlite-backend.ts",
+      "TimelineSummaryBuilder",
+    ],
+    [
+      "15",
+      "app/src/screens/workspace/agent-tab-completion.ts",
+      "fetchAgentTimelineSummary",
+    ],
+    [
+      "15",
+      "app/src/screens/session-history/conversation-summary.ts",
+      "fetchAgentTimelineSummary",
+    ],
+    ["15", "protocol/src/messages.ts", "agent.timeline.summary.request"],
+    ["15", "client/src/daemon-client-core.ts", "agentTimelineSummary"],
+    ["15", "server/src/server/session.ts", "handleAgentTimelineSummaryRequest"],
+    [
+      "22",
+      "server/src/server/websocket-server.ts",
+      "agentTimelineSummary: true",
+    ],
     ["15", "protocol/src/messages.ts", "preparedClaudeRewind"],
     [
       "22",
@@ -441,6 +489,8 @@ test("탭 그룹, 사이드바 ID 복사 또는 링크 표시가 빠진 렌더�
     "rewind-menu-conversation",
     "rewind.scope.both",
     "rewind.scope.conversation",
+    "agent.timeline.summary.request",
+    "fetchAgentTimelineSummary",
   ]) {
     writeFileSync(entry, current.replaceAll(marker, "removed"));
     assert.throws(() => inspectBuild(options), new RegExp(marker));
@@ -543,6 +593,8 @@ function mockBuild(t: TestContext) {
       "rewind-menu-conversation",
       "rewind.scope.both",
       "rewind.scope.conversation",
+      "agent.timeline.summary.request",
+      "fetchAgentTimelineSummary",
     ].join(" "),
   );
   const native = path.join(dir, "windows_virtual_desktop.node");
