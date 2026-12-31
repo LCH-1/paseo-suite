@@ -247,12 +247,17 @@ export const requests = [
   ),
   rule(
     "16",
-    "대화 넓게 보기의 최대 폭은 1360px이다. 모든 마크다운 표의 한글과 짧은 제목을 읽기 쉽게 하고 긴 입력창의 크기를 조절한다. 웹·파일 링크는 테마에 맞는 파란색과 상시 밑줄로 구분한다.",
-    "표와 창 너비별 줄바꿈·가로 넘침과 입력창 드래그·초안 보존을 확인한다. 밝은 테마와 Zinc에서 마우스를 올리지 않고 본문·표·강조·파일 링크를 구분하고 비활성 문구와 비교한다.",
+    "대화 넓게 보기의 최대 폭은 1360px이다. 모든 마크다운 표의 한글과 짧은 제목을 읽기 쉽게 하고 긴 입력창의 크기를 조절한다. 웹·파일 링크는 테마에 맞는 파란색과 상시 밑줄로 구분한다. Codex 파일 표기는 원문을 보존하고 파일명만 링크로 보여 준다.",
+    "표와 창 너비별 줄바꿈·가로 넘침과 입력창 드래그·초안 보존을 확인한다. 밝은 테마와 Zinc에서 마우스를 올리지 않고 본문·표·강조·파일 링크를 구분하고 비활성 문구와 비교한다. 기존 답변과 새 답변의 Windows·Linux 파일명, 클릭, 폴더 열기·다운로드와 코드 예시 원문을 확인한다.",
     app("styles/theme.ts", "WIDE_CONVERSATION_MAX_WIDTH = 1360"),
     app("agent-stream/conversation-width.ts"),
     app("agent-stream/view.tsx"),
     app("components/markdown/renderer.tsx"),
+    app(
+      "components/markdown/source.ts",
+      ":codex-file-citation{",
+      "formatCodexFileCitation",
+    ),
     app(
       "components/markdown/styles.ts",
       "theme.colors.palette.blue[",

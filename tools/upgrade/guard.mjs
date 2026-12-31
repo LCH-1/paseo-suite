@@ -308,6 +308,7 @@ const expectedMarkers = [
   "astra|sol|terra|luna",
   "WIDE_CONVERSATION_MAX_WIDTH",
   "textUnderlineOffset",
+  ":codex-file-citation{",
 ];
 
 function nativeDesktopModule(resources) {

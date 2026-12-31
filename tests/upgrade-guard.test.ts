@@ -184,6 +184,8 @@ test("저장소만 남고 화면이나 패키징 연결이 사라진 후보를 �
       "app/src/components/markdown/renderers.web.tsx",
       "textUnderlineOffset",
     ],
+    ["16", "app/src/components/markdown/source.ts", ":codex-file-citation{"],
+    ["16", "app/src/components/markdown/source.ts", "formatCodexFileCitation"],
     [
       "18",
       "app/src/provider-selection/model-catalog.ts",
@@ -398,6 +400,7 @@ test("탭 그룹, 사이드바 ID 복사 또는 링크 표시가 빠진 렌더�
     "workspace-mobile-tab-close-",
     "resolveSidebarWorkspaceAgent",
     "textUnderlineOffset",
+    ":codex-file-citation{",
   ]) {
     writeFileSync(entry, current.replaceAll(marker, "removed"));
     assert.throws(() => inspectBuild(options), new RegExp(marker));
@@ -494,6 +497,7 @@ function mockBuild(t: TestContext) {
       "astra|sol|terra|luna",
       "WIDE_CONVERSATION_MAX_WIDTH",
       "textUnderlineOffset",
+      ":codex-file-citation{",
     ].join(" "),
   );
   const native = path.join(dir, "windows_virtual_desktop.node");
