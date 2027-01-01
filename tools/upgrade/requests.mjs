@@ -256,18 +256,9 @@ export const requests = [
       "agentTimelineSummary",
     ),
     core(
-      "packages/client/src/daemon-client-core.ts",
-      "fetchAgentTimelineSummary",
-      "agentTimelineSummary",
-    ),
-    core(
       "packages/server/src/server/session.ts",
       "handleAgentTimelineSummaryRequest",
       "projectTimelineSummary",
-    ),
-    core(
-      "packages/server/src/server/authorization/operation-permissions.ts",
-      '"agent.timeline.summary.request": "workspace.read"',
     ),
     server("timeline-summary.ts", "projectTimelineSummary", "messagePreview"),
     server(
@@ -314,6 +305,7 @@ export const requests = [
       "providers/claude/rewind.ts",
       "loadForkIndex",
       "forkLines",
+      "await query.initializationResult?.()",
       "copyForkCheckpoints",
       "dryRun: true",
     ),
@@ -362,6 +354,10 @@ export const requests = [
     "17",
     "새 대화 기본값과 기존 세션 변경을 분리한다. 사용자가 선택한 Full access와 Bypass를 유지하며 임의로 권한을 바꾸지 않는다.",
     "새 워크스페이스에서 Claude와 Codex를 오가며 설정·요청·실행 모드가 일치하는지 확인하고 명시적 제한값도 검사한다.",
+    core(
+      "packages/server/src/server/authorization/operation-permissions.ts",
+      '"agent.timeline.summary.request": "workspace.read"',
+    ),
     app("create-agent-preferences/service.ts"),
     app("create-agent-preferences/storage.ts"),
     app("provider-selection/provider-selection.ts"),
@@ -424,6 +420,11 @@ export const requests = [
     "22",
     "맞춤 도메인 PWA는 Tailscale 내부에만 제공한다. 등록한 호스트는 자동으로 복구하고 백그라운드 복귀·재접속 시 기존 화면을 유지한다.",
     "휴대폰 크기에서 기록·검색·접기·재접속, 요약 전용 조회와 본문 열기를 확인하고 공개 경로가 열리지 않았는지 대조한다.",
+    core(
+      "packages/client/src/daemon-client-core.ts",
+      "fetchAgentTimelineSummary",
+      "agentTimelineSummary",
+    ),
     app("runtime/managed-relay-hosts.ts"),
     app("runtime/host-runtime.ts", "EXPO_PUBLIC_SAME_ORIGIN_RELAY"),
     core(

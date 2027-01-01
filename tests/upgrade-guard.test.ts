@@ -251,7 +251,17 @@ test("저장소만 남고 화면이나 패키징 연결이 사라진 후보를 �
       "fetchAgentTimelineSummary",
     ],
     ["15", "protocol/src/messages.ts", "agent.timeline.summary.request"],
-    ["15", "client/src/daemon-client-core.ts", "agentTimelineSummary"],
+    ["22", "client/src/daemon-client-core.ts", "agentTimelineSummary"],
+    [
+      "17",
+      "server/src/server/authorization/operation-permissions.ts",
+      '"agent.timeline.summary.request": "workspace.read"',
+    ],
+    [
+      "15",
+      "server/src/server/agent/providers/claude/rewind.ts",
+      "await query.initializationResult?.()",
+    ],
     ["15", "server/src/server/session.ts", "handleAgentTimelineSummaryRequest"],
     [
       "22",
