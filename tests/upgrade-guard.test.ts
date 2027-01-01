@@ -270,6 +270,31 @@ test("저장소만 남고 화면이나 패키징 연결이 사라진 후보를 �
     ],
     ["15", "protocol/src/messages.ts", "preparedClaudeRewind"],
     [
+      "15",
+      "app/src/screens/session-history/conversation-summary.ts",
+      "metadataOnly: true",
+    ],
+    [
+      "15",
+      "app/src/screens/session-history/conversation-summary.ts",
+      "historyQueues.get(client)",
+    ],
+    [
+      "15",
+      "app/src/screens/workspace/agent-tab-completion.ts",
+      "supportsSummary",
+    ],
+    [
+      "22",
+      "server/src/server/websocket/encrypted-relay-socket.ts",
+      "if (currentState() !== 1)",
+    ],
+    [
+      "22",
+      "server/src/server/websocket/secure-relay-ingress.ts",
+      "getTransportReadyState: () => socket.readyState",
+    ],
+    [
       "22",
       "server/src/server/websocket-server.ts",
       "preparedClaudeRewind: true",

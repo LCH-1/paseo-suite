@@ -272,10 +272,13 @@ export const requests = [
     app(
       "screens/session-history/conversation-summary.ts",
       "fetchAgentTimelineSummary",
+      "historyQueues.get(client)",
+      "metadataOnly: true",
     ),
     app(
       "screens/workspace/agent-tab-completion.ts",
       "fetchAgentTimelineSummary",
+      "supportsSummary",
     ),
     server(
       "providers/claude/rewind-profiles.ts",
@@ -431,6 +434,23 @@ export const requests = [
       "packages/server/src/server/websocket-server.ts",
       "preparedClaudeRewind: true",
       "agentTimelineSummary: true",
+    ),
+    core(
+      "packages/server/src/server/websocket/encrypted-relay-socket.ts",
+      "params.getTransportReadyState()",
+      "if (currentState() !== 1)",
+    ),
+    core(
+      "packages/server/src/server/websocket/secure-relay-ingress.ts",
+      "getTransportReadyState: () => socket.readyState",
+    ),
+    core(
+      "packages/server/src/server/websocket/encrypted-relay-socket.test.ts",
+      "no new writes enter a closing transport",
+    ),
+    core(
+      "packages/server/src/server/websocket/secure-relay-ingress.test.ts",
+      "transport can start closing",
     ),
     suite("tools/pwa/nginx.conf.in"),
     suite("tools/pwa/serve-tailnet.sh"),
